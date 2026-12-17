@@ -86,7 +86,7 @@ int enemy_radius(int type) { return types[type].radius; }
 
 typedef struct {
 	uint8_t type, state, flipped, wave;
-	int16_t timer, next;
+	int16_t timer;
 	int x, y, vx, vy, dx, dy;   /* position, speed, drift */
 	int angle, rot;
 	int sx, sy;                 /* scale */
@@ -122,6 +122,7 @@ static int  frag_next;
 #define CELLS_X    ((ARENA_W >> 3) + 1)
 #define CELLS_Y    ((ARENA_H >> 3) + 1)
 static int16_t bucket[CELLS_Y][CELLS_X];
+static int16_t bucket_next[MAX_ENEMIES];   /* next enemy in the same cell */
 
 static inline int cell_x(int x) { return clampi(x >> CELL_SHIFT, 0, CELLS_X - 1); }
 static inline int cell_y(int y) { return clampi(y >> CELL_SHIFT, 0, CELLS_Y - 1); }
@@ -136,7 +137,7 @@ static void buckets_build(void)
 		if (e->state != ST_RUNNING)
 			continue;
 		int cx = cell_x(e->hx), cy = cell_y(e->hy);
-		e->next = bucket[cy][cx];
+		bucket_next[i] = bucket[cy][cx];
 		bucket[cy][cx] = i;
 	}
 }
@@ -156,7 +157,7 @@ static int find_hit(int x, int y, int r)
 	int cx = cell_x(x), cy = cell_y(y);
 	for (int yy = imax(0, cy - 1); yy <= imin(CELLS_Y - 1, cy + 1); yy++)
 		for (int xx = imax(0, cx - 1); xx <= imin(CELLS_X - 1, cx + 1); xx++)
-			for (int i = bucket[yy][xx]; i >= 0; i = enemies[i].next) {
+			for (int i = bucket[yy][xx]; i >= 0; i = bucket_next[i]) {
 				Enemy *e = &enemies[i];
 				if (e->state != ST_RUNNING)
 					continue;
@@ -608,6 +609,8 @@ static inline void sep_pair(int i, int j)
 {
 	int dx = sep_x[i] - sep_x[j], dy = sep_y[i] - sep_y[j];
 	int rr = sep_r[i] + sep_r[j];
+	if (iabs(dx) >= rr || iabs(dy) >= rr)
+		return;
 	int d2 = dx * dx + dy * dy;
 	if (d2 >= rr * rr)
 		return;
@@ -645,8 +648,8 @@ static void separate(void)
 			int head = bucket[cy][cx];
 			if (head < 0)
 				continue;
-			for (int i = head; i >= 0; i = enemies[i].next)
-				for (int j = enemies[i].next; j >= 0; j = enemies[j].next)
+			for (int i = head; i >= 0; i = bucket_next[i])
+				for (int j = bucket_next[i]; j >= 0; j = bucket_next[j])
 					sep_pair(i, j);
 			for (int n = 0; n < 4; n++) {
 				int ox = cx + nb[n][0], oy = cy + nb[n][1];
@@ -655,8 +658,8 @@ static void separate(void)
 				int other = bucket[oy][ox];
 				if (other < 0)
 					continue;
-				for (int i = head; i >= 0; i = enemies[i].next)
-					for (int j = other; j >= 0; j = enemies[j].next)
+				for (int i = head; i >= 0; i = bucket_next[i])
+					for (int j = other; j >= 0; j = bucket_next[j])
 						sep_pair(i, j);
 			}
 		}

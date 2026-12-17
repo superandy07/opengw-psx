@@ -1,23 +1,28 @@
-# OpenGW for PlayStation: test build
+# OpenGW for PlayStation
 
-This is a proof of concept, not the game yet. It answers one question before
-the real port starts: can the PS1 run OpenGW's warping grid, the player ship,
-bullets and particles at 60fps?
+A work-in-progress port of OpenGW to the original PlayStation, written in C
+against [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK).
 
-It contains:
+It plays: the warping grid, the player ship, six of the enemy types, the
+original spawner, bombs, scoring, lives and game over.
 
-- **Grid:** the spring grid from `grid.cpp`, using the same constants. Only the
-  34×23 points the PC version actually draws are simulated (the PC simulates
-  all 133×89), in fixed point, on the main thread.
-- **Ship:** the player ship model from `entityPlayer1.cpp`, with two streams
-  of bullets.
-- **Bomb:** a shockwave through the grid.
-- **Particles:** wall sparks, exhaust and bomb bursts, up to 384 at once (the
-  PC uses 3000).
-- **Glow:** the GPU's additive blending, with the grid optionally drawn twice.
-  This replaces the PC's CPU blur.
-- **Performance readout:** CPU, grid and whole-frame time as a percentage of
-  one 60Hz frame.
+![Contact sheet](shots/contact_sheet.png)
+
+## What's ported
+
+| Part | Status |
+|---|---|
+| Spring grid | Ported. Only the 34×23 points the PC version draws are simulated, in fixed point |
+| Player ship, two-stream fire, bombs | Ported (weapon pattern 1 only) |
+| Grunt, wanderer, weaver, spinner, tiny spinner, mayfly | Ported, models and behaviour from the PC sources |
+| Spawner | Ported: difficulty curve, random spawns, swarm and rush waves |
+| Scoring | Multiplier every 25 kills (up to ×6), extra life every 75,000, extra bomb every 100,000 |
+| Explosions and particles | Line fragments for enemies; up to 512 particles (the PC uses 3000) |
+| Snakes, black holes and their protons, repulsors | Not yet. The spawner skips them |
+| Weapon patterns 2 and 3 | Not yet |
+| Sound, attract mode, high scores | Not yet |
+
+Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 
 ## Controls
 
@@ -25,17 +30,39 @@ It contains:
 |---|---|
 | Left stick / D-pad | Move |
 | Right stick / △ ○ ✕ □ | Fire (△ up, ✕ down, □ left, ○ right; press two for diagonals) |
-| R1 | Bomb |
-| L1 | Grid passes per frame: 1 → 2 → 3 → 4 |
-| SELECT | Grid glow on/off |
-| START | Performance readout on/off |
+| R1 or L1 | Bomb |
+| START | Pause; new game after game over |
+| SELECT | Performance readout on/off |
 
 The sticks only work with a DualShock in analog mode (red LED).
 
+Debug keys (hold L2):
+
+| Input | Action |
+|---|---|
+| L2 + R2 | Invincible on/off |
+| L2 + △ | Spawn index +4 (harder enemies, bigger waves) |
+| L2 + SELECT | Grid glow on/off |
+| L2 + L1 | Grid passes per frame, 1 → 4 |
+
+## Source layout
+
+| File | Contents |
+|---|---|
+| `main.c` | Main loop, game modes, HUD, performance readout |
+| `game.h` | Shared types, fixed-point helpers (20.12), constants |
+| `fixed.c` | Random numbers, sine/cosine, vector helpers |
+| `gfx.c` | Double-buffered draw lists, lines, polylines, text |
+| `grid.c` | The spring grid and its attractors (pushes, shockwave rings) |
+| `particles.c` | Particle pool |
+| `input.c` | Pad reading |
+| `player.c` | Ship, bullets, bombs, death, respawn, scoring |
+| `enemies.c` | Enemy models and behaviour, collisions, explosion fragments |
+| `spawner.c` | The original spawner and its waves |
+
 ## Building
 
-You need [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK) v0.24 or later,
-CMake 3.21+ and Ninja.
+You need PSn00bSDK v0.24 or later, CMake 3.21+ and Ninja.
 
 ```bash
 export PSN00BSDK_LIBS=/path/to/psn00bsdk/lib/libpsn00b
@@ -49,19 +76,29 @@ loader) and `build/opengw.bin` + `build/opengw.cue` (a bootable CD image).
 
 ### Using Ubuntu/Debian's `gcc-mipsel-linux-gnu`
 
-The `mipsel-linux-gnu` cross compiler from apt works, with two caveats:
+The `mipsel-linux-gnu` cross compiler from apt works, with caveats:
 
 - PSn00bSDK's bundled C++ example doesn't compile with it, because it picks up
-  Linux headers. This test is plain C, so it's unaffected.
+  Linux headers. This port is plain C, so it's unaffected.
 - The linker adds a `GNU_STACK` program header that PSn00bSDK's `elf2x`
   (as of commit `5d9aa2d`) treats as code at address 0, producing a 2 GB EXE.
   Patch `tools/util/elf2x.c` to skip program headers whose type isn't
   `PT_LOAD`, or use the recommended `mipsel-none-elf` toolchain.
+- Its libgcc is built for MIPS32, so its 64-bit divide uses the `clz`
+  instruction, which the PS1's R3000 doesn't have, and the game crashes. Don't
+  divide 64-bit numbers. To check a build:
+  `mipsel-linux-gnu-objdump -d build/opengw.elf | grep -c clz` should print 0.
 
 ## Automated test in PCSX-Redux
 
-`tools/autotest.lua` plays a scripted sequence of digital-pad input (moving,
-firing, bombs, 4 grid passes), saves screenshots and quits.
+`tools/game_test.lua` plays the game with scripted pad input. It reads the
+game's `perf_stats` block from emulator RAM, logs it every second, saves
+screenshots and quits after 4,500 frames (75 seconds):
+
+- **Frames 0–1500:** normal play, moving and firing, with two bombs.
+- **Frames 1500–4500:** stress test. It turns on invincibility and raises the
+  spawn index to about 21 (near the top of the difficulty curve), which keeps
+  100–150 enemies on screen. Bombs every 10 seconds.
 
 You need PCSX-Redux's free OpenBIOS instead of a Sony BIOS. It's built from
 the PCSX-Redux source tree (`src/mips/openbios`, run `make`; with Ubuntu's
@@ -69,39 +106,48 @@ cross compiler add `PREFIX=mipsel-linux-gnu FORMAT=elf32-tradlittlemips`).
 
 ```bash
 mkdir -p shots
+OPENGW_STATS_ADDR=0x$(mipsel-none-elf-nm build/opengw.elf | awk '/ perf_stats$/{print $1}') \
 OPENGW_SHOTS=shots pcsx-redux -no-ui -run -fastboot -interpreter -softgpu -gpudrawtiming \
-  -bios /path/to/openbios.bin -loadexe build/opengw.exe -dofile tools/autotest.lua
+  -bios /path/to/openbios.bin -loadexe build/opengw.exe -dofile tools/game_test.lua
 python3 tools/raw2png.py shots
 ```
 
 Add `-callgrind profile.out` to profile the CPU, then summarise it with
 `python3 tools/profile_summary.py build/opengw.elf profile.out`.
 
-## Results so far (PCSX-Redux, NTSC, glow on)
+## Performance (PCSX-Redux, NTSC, glow on, 1 grid pass)
 
-| Scene | CPU per frame | FPS |
+Percentages are of one 60Hz frame; over 100% means the game slows down.
+
+| Scene | Frame time | FPS |
 |---|---|---|
-| Idle, 2 grid passes | ~63% | 60 |
-| Moving and firing, 2 passes | ~72% | 60 |
-| Bomb shockwave + 280 particles, 2 passes | ~76–85% | 60 |
-| Firing point-blank into a wall, 2 passes | ~69% average | 44–60 (spikes) |
-| 4 grid passes + firing | ~131% | 30 |
+| Normal play, 0–20 enemies | 52–63% | 60, no dropped frames |
+| Stress, ~100 enemies | ~110–130% | ~45–55 |
+| Stress, 120–150 enemies, bombs and explosions | ~140–170% (peak 195%) | ~35–45 |
 
-Where the time goes at 2 passes: grid physics ~35%, building the draw list
-~30%, everything else under 10%.
+Rough budget: the grid costs about 25% of a frame, the HUD, ship and
+particles about 25%, and each enemy about 0.6%. That leaves room for roughly
+60 enemies at a steady 60fps, fewer during a bomb. The original's crowded late
+waves will slow the game down unless enemy and grid costs come down further.
 
-Two passes is the right default. On the PC's fine grid a ripple moves one
-point (1 unit) per pass, so 4 passes move it 4 units a frame; on this coarse
-grid one pass already moves it 4 units.
-
-What made it fast enough (it started at 20fps):
+What made it fast enough:
 
 1. **Polylines for the grid.** Each grid row and column is one GPU polyline
-   packet instead of a primitive per segment. Drawing went from ~78
-   instructions per segment to a few per point.
+   packet instead of a primitive per segment.
 2. **Cheaper spring maths.** Velocity is stored pre-multiplied by the time
-   step, and the two remaining constants are applied as shifts. The R3000's
+   step, and the remaining constants are applied as shifts. The R3000's
    multiply is slow, and GCC expands constant multiplies into long chains.
+3. **One grid pass a frame.** On the PC's fine grid a ripple moves one point
+   (1 unit) per pass, so its 4 passes move it 4 units a frame. On this coarse
+   grid one pass already moves it 4 units.
+4. **Only the visible part of the grid is projected and drawn,** and grid
+   pushes use a constant worked out once per push, not a square root per
+   point.
+5. **Enemy separation checks each nearby pair once,** through an 8-unit
+   bucket grid, with a cheap length estimate in place of a square root. This
+   halved the enemy update time in crowds.
+6. **Enemy models use one transform per enemy,** not a scale and rotation per
+   vertex.
 
 ## How to read the numbers
 
@@ -109,3 +155,5 @@ Emulators don't time the CPU exactly (memory and cache stalls in particular).
 Real hardware is usually slower than the emulator says. Treat emulator figures
 as a lower bound, and confirm on a real console before tuning enemy and
 particle counts.
+
+Licence: GPL-3.0, same as OpenGW.
