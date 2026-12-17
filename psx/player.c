@@ -52,6 +52,7 @@ static void player_spawn(void)
 	player.timer  = SPAWN_TIME;
 	player.shield = SHIELD_TIME;
 	player.vx = player.vy = 0;
+	player.dx = player.dy = 0;
 }
 
 void player_new_game(void)
@@ -128,6 +129,7 @@ static void fire(int fx, int fy)
 		b->y  = player.y + oy * 2;
 		b->vx = fmul(dx, BULLET_SPEED) + (player.vx >> 1);
 		b->vy = fmul(dy, BULLET_SPEED) + (player.vy >> 1);
+		b->dx = b->dy = 0;
 	}
 }
 
@@ -138,8 +140,11 @@ static void bullets_update(void)
 		Bullet *b = &bullets[i];
 		if (!b->alive)
 			continue;
-		b->x += b->vx;
-		b->y += b->vy;
+		enemies_steer_bullet(b);
+		b->x += b->vx + b->dx;
+		b->y += b->vy + b->dy;
+		b->dx = (b->dx * 3891) >> FX;   /* drift * .95 */
+		b->dy = (b->dy * 3891) >> FX;
 
 		if (b->x < 0 || b->x > ARENA_WF || b->y < 0 || b->y > ARENA_HF) {
 			b->alive = 0;
@@ -227,6 +232,11 @@ static void player_run(const Input *in)
 		int by = player.y - fmul(player.hy, F(1.2));
 		emit(bx, by, -player.hx, -player.hy, F(0.35), F(0.25), F(0.35), 2, 10, RGB(255, 140, 40));
 	}
+	/* Drift: black holes pull the ship. */
+	player.x += player.dx;
+	player.y += player.dy;
+	player.dx = (player.dx * 3891) >> FX;   /* * .95 */
+	player.dy = (player.dy * 3891) >> FX;
 	arena_clamp(&player.x, &player.y, PLAYER_RADIUS);
 
 	/* Firing */

@@ -7,7 +7,8 @@
 --     -gpudrawtiming -bios openbios.bin -loadexe build/opengw.exe \
 --     -dofile tools/game_test.lua
 --
--- Phase 1 (frames 0-1500): normal play, wandering and firing in turn.
+-- Phase 1 (frames 0-1500): normal play, wandering and firing in turn. At
+-- frame 250 a snake, a black hole and a repulsor are spawned nearby.
 -- Phase 2 (1500-4500): stress test. Invincible, spawn index raised to 20+,
 -- so the screen fills with waves.
 
@@ -43,9 +44,9 @@ local AIMS = {
 }
 
 local shots = {
-    [300] = '01_early', [700] = '02_play', [905] = '03_bomb', [1200] = '04_play_late',
-    [1800] = '05_stress', [2400] = '06_stress', [3000] = '07_stress',
-    [3600] = '08_stress', [4200] = '09_stress',
+    [300] = '01_specials', [420] = '02_specials', [700] = '03_play', [905] = '04_bomb', [1200] = '05_play_late',
+    [1800] = '06_stress', [2400] = '07_stress', [3000] = '08_stress',
+    [3600] = '09_stress', [4200] = '10_stress',
 }
 local QUIT = 4500
 
@@ -75,7 +76,7 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
 
     -- Movement and aim change on different periods so the paths vary.
     -- No other buttons around the debug presses, so each press is a clean edge.
-    if frame > 60 and not (frame >= 1490 and frame < 1580) then
+    if frame > 60 and not (frame >= 1490 and frame < 1590) and not (frame >= 240 and frame < 262) then
         for _, b in ipairs(MOVES[(math.floor(frame / 90) % 8) + 1]) do held[#held + 1] = b end
         for _, b in ipairs(AIMS[(math.floor(frame / 37) % 8) + 1]) do held[#held + 1] = b end
     end
@@ -85,6 +86,7 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
 
     if s and s.mode == 2 and frame % 120 == 0 then press = { 'START' } end  -- game over: restart
 
+    if frame == 250 or frame == 1575 then press = { 'L2', 'CIRCLE' } end  -- snake, black hole, repulsor
     if frame == 1500 then press = { 'L2', 'R2' } end                     -- invincible
     for _, f in ipairs({ 1512, 1524, 1536, 1548, 1560 }) do
         if frame == f then press = { 'L2', 'TRIANGLE' } end              -- index +4

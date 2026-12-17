@@ -1,12 +1,19 @@
 /*
- * Enemies: grunt, wanderer, weaver, spinner, tiny spinner and mayfly
- * (entity*.cpp), the enemy pool and collisions (enemies.cpp, players.cpp,
- * bomb.cpp) and the line fragments enemies break into (entityline.cpp).
+ * Enemies: grunt, wanderer, weaver, spinner, tiny spinner, mayfly, snake,
+ * black hole, repulsor and proton (entity*.cpp), black hole gravity
+ * (blackholes.cpp), the enemy pool and collisions (enemies.cpp,
+ * players.cpp, bomb.cpp) and the line fragments enemies break into
+ * (entityline.cpp).
  *
  * Differences from the PC version:
- *  - Fixed pool sizes per type (192 enemies in all, PC: 1362).
+ *  - Fixed pool sizes per type (252 enemies in all, PC: 1362).
  *  - Collisions use an 8-unit bucket grid instead of testing every pair.
+ *    Black holes (whose radius grows) and snake tails are tested apart.
  *  - Explosions emit 15 particles instead of 60, with shorter lifetimes.
+ *  - A snake's tail follows a history of where its head has been, which is
+ *    what the PC's chain of per-segment queues works out to.
+ *  - Protons are octagons, not 16-sided circles.
+ *  - A repulsor's shield lines don't break into fragments when it dies.
  *
  * Licence: GPL-3.0, same as OpenGW.
  */
@@ -44,10 +51,39 @@ static const int16_t mayfly_v[][2]   = { V(-.25, 1.25), V(.25, 1.25), V(1.2, -.5
                                          V(1, -.9), V(-1, -.9), V(-1.2, -.5) };
 static const uint8_t mayfly_e[][2]   = { {0, 3}, {1, 4}, {2, 5} };
 
+/* Snake head (the PC lists edge 0-1 twice; once is enough here). */
+static const int16_t snake_v[][2]    = { V(0, 1.53), V(.4, 1.404), V(.71, 1.0575), V(.9, .558),
+                                         V(.9, .135), V(.68, -.288), V(.46, -.513), V(0, 0),
+                                         V(-.46, -.513), V(-.68, -.288), V(-.9, .135),
+                                         V(-.9, .558), V(-.71, 1.0575), V(-.4, 1.404) };
+static const uint8_t snake_e[][2]    = { {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7},
+                                         {7, 8}, {8, 9}, {9, 10}, {10, 11}, {11, 12}, {12, 13},
+                                         {13, 0} };
+static const int16_t segment_v[][2]  = { V(0, .9), V(.6, -.6), V(-.6, -.6) };
+static const uint8_t segment_e[][2]  = { {0, 1}, {1, 2}, {2, 0} };
+
+/* Repulsor, with the PC's .12 scale baked in (its raw coordinates don't fit
+ * in 16 bits as 20.12). */
+static const int16_t repulsor_v[][2] = { V(.96, -.12), V(.96, .96), V(1.38, 1.44), V(1.8, .96),
+                                         V(1.8, -.6), V(.6, -1.68), V(-.6, -1.68), V(-1.8, -.6),
+                                         V(-1.8, .96), V(-1.38, 1.44), V(-.96, .96),
+                                         V(-.96, -.12) };
+static const uint8_t repulsor_e[][2] = { {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7},
+                                         {7, 8}, {8, 9}, {9, 10}, {10, 11}, {11, 0}, {0, 6},
+                                         {11, 5}, {8, 10}, {1, 3} };
+
+/* Proton: an octagon of radius 1.2. */
+static const int16_t proton_v[][2]   = { V(1.2, 0), V(.849, .849), V(0, 1.2), V(-.849, .849),
+                                         V(-1.2, 0), V(-.849, -.849), V(0, -1.2), V(.849, -.849) };
+static const uint8_t proton_e[][2]   = { {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7},
+                                         {7, 0} };
+
 #define MODEL(n) { sizeof(n##_v) / sizeof(n##_v[0]), sizeof(n##_e) / sizeof(n##_e[0]), n##_v, n##_e }
 static const Model m_grunt = MODEL(grunt), m_wanderer = MODEL(wanderer),
                    m_weaver = MODEL(weaver), m_spinner = MODEL(spinner),
-                   m_mayfly = MODEL(mayfly);
+                   m_mayfly = MODEL(mayfly), m_snake = MODEL(snake),
+                   m_segment = MODEL(segment), m_repulsor = MODEL(repulsor),
+                   m_proton = MODEL(proton);
 
 /* ------------------------------------------------------------------------ */
 /* Types                                                                    */
@@ -58,26 +94,46 @@ typedef struct {
 	uint32_t rgb;
 	int      pool_start, pool_count;
 	int      spawn_time;
-	int      blink_div;   /* indicate-state blink rate */
+	int      blink_div;    /* indicate-state blink rate */
+	int      destroy_time; /* frames of debris after a hit */
 } TypeInfo;
 
 /* Pool sizes: PC is wanderer 100, grunt 200, spinner 100, tiny 100,
- * weaver 200, mayfly 400. */
-#define POOL_WANDERER 16
-#define POOL_GRUNT    48
-#define POOL_SPINNER  16
-#define POOL_TINY     32
-#define POOL_WEAVER   32
-#define POOL_MAYFLY   48
-#define MAX_ENEMIES   (POOL_WANDERER + POOL_GRUNT + POOL_SPINNER + POOL_TINY + POOL_WEAVER + POOL_MAYFLY)
+ * weaver 200, mayfly 400, snake 50, black hole 8, repulsor 4, proton 200. */
+#define POOL_WANDERER  16
+#define POOL_GRUNT     48
+#define POOL_SPINNER   16
+#define POOL_TINY      32
+#define POOL_WEAVER    32
+#define POOL_MAYFLY    48
+#define POOL_SNAKE     8
+#define POOL_BLACKHOLE 8
+#define POOL_REPULSOR  4
+#define POOL_PROTON    40
+
+#define START_WANDERER  0
+#define START_GRUNT     (START_WANDERER + POOL_WANDERER)
+#define START_SPINNER   (START_GRUNT + POOL_GRUNT)
+#define START_TINY      (START_SPINNER + POOL_SPINNER)
+#define START_WEAVER    (START_TINY + POOL_TINY)
+#define START_MAYFLY    (START_WEAVER + POOL_WEAVER)
+#define START_SNAKE     (START_MAYFLY + POOL_MAYFLY)
+#define START_BLACKHOLE (START_SNAKE + POOL_SNAKE)
+#define START_REPULSOR  (START_BLACKHOLE + POOL_BLACKHOLE)
+#define START_PROTON    (START_REPULSOR + POOL_REPULSOR)
+#define MAX_ENEMIES     (START_PROTON + POOL_PROTON)
 
 static const TypeInfo types[EN_NUM_TYPES] = {
-	[EN_WANDERER]    = { &m_wanderer, F(1.7), F(2.6), 25,  RGB(166, 128, 255), 0,                                       POOL_WANDERER, 40, 5 },
-	[EN_GRUNT]       = { &m_grunt,    F(1.5), F(3),   50,  RGB(128, 255, 255), POOL_WANDERER,                           POOL_GRUNT,    40, 5 },
-	[EN_SPINNER]     = { &m_spinner,  F(1.6), F(2.5), 100, RGB(255, 128, 255), POOL_WANDERER + POOL_GRUNT,              POOL_SPINNER,  40, 5 },
-	[EN_TINYSPINNER] = { &m_spinner,  F(1),   F(2.2), 50,  RGB(255, 128, 255), POOL_WANDERER + POOL_GRUNT + POOL_SPINNER, POOL_TINY,   40, 10 },
-	[EN_WEAVER]      = { &m_weaver,   F(1.5), F(2.4), 100, RGB(77, 255, 89),   MAX_ENEMIES - POOL_MAYFLY - POOL_WEAVER, POOL_WEAVER,   40, 5 },
-	[EN_MAYFLY]      = { &m_mayfly,   F(0.8), F(2.5), 50,  RGB(128, 128, 255), MAX_ENEMIES - POOL_MAYFLY,               POOL_MAYFLY,   40, 10 },
+	[EN_WANDERER]    = { &m_wanderer, F(1.7),  F(2.6), 25,  RGB(166, 128, 255), START_WANDERER,  POOL_WANDERER,  40, 5,  3 },
+	[EN_GRUNT]       = { &m_grunt,    F(1.5),  F(3),   50,  RGB(128, 255, 255), START_GRUNT,     POOL_GRUNT,     40, 5,  3 },
+	[EN_SPINNER]     = { &m_spinner,  F(1.6),  F(2.5), 100, RGB(255, 128, 255), START_SPINNER,   POOL_SPINNER,   40, 5,  3 },
+	[EN_TINYSPINNER] = { &m_spinner,  F(1),    F(2.2), 50,  RGB(255, 128, 255), START_TINY,      POOL_TINY,      40, 10, 3 },
+	[EN_WEAVER]      = { &m_weaver,   F(1.5),  F(2.4), 100, RGB(77, 255, 89),   START_WEAVER,    POOL_WEAVER,    40, 5,  3 },
+	[EN_MAYFLY]      = { &m_mayfly,   F(0.8),  F(2.5), 50,  RGB(128, 128, 255), START_MAYFLY,    POOL_MAYFLY,    40, 10, 3 },
+	[EN_SNAKE]       = { &m_snake,    F(1.25), F(3),   50,  RGB(128, 128, 255), START_SNAKE,     POOL_SNAKE,     40, 10, 3 },
+	[EN_BLACKHOLE]   = { 0,           F(1.5),  F(2.5), 50,  RGB(255, 128, 128), START_BLACKHOLE, POOL_BLACKHOLE, 40, 10, 0 },
+	[EN_REPULSOR]    = { &m_repulsor, F(1),    F(2.6), 100, RGB(245, 130, 89),  START_REPULSOR,  POOL_REPULSOR,  40, 5,  3 },
+	[EN_PROTON]      = { &m_proton,   F(1),    F(1.2), 50,  RGB(128, 153, 255), START_PROTON,    POOL_PROTON,    0,  5,  0 },
 };
 
 int enemy_radius(int type) { return types[type].radius; }
@@ -93,15 +149,45 @@ typedef struct {
 	int anim;
 	int aggr;
 	int hx, hy;                 /* hit/draw position (tiny spinners orbit) */
-	int a0, a1, a2, a3;         /* per type, see below */
+	int a0, a1, a2, a3, a4, a5, a6;   /* per type, see below */
 } Enemy;
 
 /* Per-type state:
- *   wanderer: a0 = heading
- *   spinner:  a0, a1 = speed of the missile that killed it
- *   mayfly:   a0 = flip timer, a1 = flip direction, a2, a3 = target */
+ *   wanderer:   a0 = heading
+ *   mayfly:     a0 = flip timer, a1 = flip direction, a2, a3 = target
+ *   snake:      a0 = history slot, a1 = newest history entry,
+ *               a2, a3 = target
+ *   black hole: a0 = activated, a1 = strength, a2 = balance,
+ *               a3 = balance rate, a4 = animation angle,
+ *               a5 = grid pull angle, a6 = points if shot
+ *   repulsor:   a0 = AI state, a1 = AI timer, a2 = shields up,
+ *               a3..a5 = shield line animation (0..6) */
 
 static Enemy enemies[MAX_ENEMIES];
+
+/* Snake tails. Segment i sits where the head was 4 * i frames ago (with
+ * the PC's 5-entry queue per segment, each one trails the one in front by
+ * 4 frames), so each snake keeps a ring of its head's recent positions. */
+#define SNAKE_SEGMENTS 23
+#define SNAKE_LAG      4
+#define SNAKE_HIST     (SNAKE_SEGMENTS * SNAKE_LAG)
+typedef struct {
+	int     hx[SNAKE_HIST], hy[SNAKE_HIST];
+	int16_t ha[SNAKE_HIST];
+	/* This frame's segments, for hit tests and drawing. */
+	int     sx[SNAKE_SEGMENTS], sy[SNAKE_SEGMENTS], sa[SNAKE_SEGMENTS];
+	int     x0, y0, x1, y1;   /* bounding box of the segments */
+} SnakeTail;
+static SnakeTail tails[POOL_SNAKE];
+
+/* Segment widths: (1 - i/23) * 2, capped at 1.1; height 1.4. */
+static int seg_width[SNAKE_SEGMENTS];
+#define SEG_HEIGHT F(1.4)
+#define SEG_RADIUS F(1)
+#define SEG_RGB    RGB(255, 255, 204)
+
+Hole holes[MAX_HOLES];
+int  num_holes;
 
 /* Line fragments from explosions */
 #define MAX_FRAGS 160
@@ -134,8 +220,8 @@ static void buckets_build(void)
 		b[i] = -1;
 	for (int i = 0; i < MAX_ENEMIES; i++) {
 		Enemy *e = &enemies[i];
-		if (e->state != ST_RUNNING)
-			continue;
+		if (e->state != ST_RUNNING || e->type == EN_BLACKHOLE)
+			continue;   /* black holes grow too big for the cells */
 		int cx = cell_x(e->hx), cy = cell_y(e->hy);
 		bucket_next[i] = bucket[cy][cx];
 		bucket[cy][cx] = i;
@@ -169,8 +255,15 @@ static int find_hit(int x, int y, int r)
 
 /* ------------------------------------------------------------------------ */
 
+static void tail_init(void)
+{
+	for (int i = 0; i < SNAKE_SEGMENTS; i++)
+		seg_width[i] = imin(F(1.1), ((SNAKE_SEGMENTS - i) * F(2)) / SNAKE_SEGMENTS);
+}
+
 void enemies_clear(void)
 {
+	tail_init();
 	for (int i = 0; i < MAX_ENEMIES; i++)
 		enemies[i].state = ST_INACTIVE;
 	for (int i = 0; i < MAX_FRAGS; i++)
@@ -204,6 +297,66 @@ int enemies_wave_alive(int wave)
 			return 1;
 	}
 	return 0;
+}
+
+/* A new point 40 units away in a random direction, at least 15 units in
+ * from the walls (entitySnake::updateTarget). */
+static void snake_new_target(Enemy *e)
+{
+	int a = rnd() & 4095;
+	e->a2 = clampi(e->x + 40 * icos(a), F(15), ARENA_WF - F(16));
+	e->a3 = clampi(e->y + 40 * isin(a), F(15), ARENA_HF - F(16));
+}
+
+/* Lay the tail out behind the head, .2 units per segment, as the PC does at
+ * spawn time. */
+static void snake_tail_reset(Enemy *e)
+{
+	SnakeTail *t = &tails[e->a0];
+	int bx = fsin(e->angle), by = -fcos(e->angle);   /* (0, -1) rotated */
+	for (int age = 0; age < SNAKE_HIST; age++) {
+		int k = (age / SNAKE_LAG + 1) * F(.2);
+		int slot = (SNAKE_HIST - age) % SNAKE_HIST;
+		t->hx[slot] = e->x + fmul(bx, k);
+		t->hy[slot] = e->y + fmul(by, k);
+		t->ha[slot] = (int16_t) wrap_angle(e->angle);
+	}
+	e->a1 = 0;
+}
+
+/* Where this frame's segments are, from the head history. */
+static void snake_tail_update(const Enemy *e)
+{
+	SnakeTail *t = &tails[e->a0];
+	int x0 = 0x7fffffff, y0 = 0x7fffffff, x1 = -x0, y1 = -y0;
+	for (int i = 0; i < SNAKE_SEGMENTS; i++) {
+		int slot = e->a1 - i * SNAKE_LAG;
+		if (slot < 0)
+			slot += SNAKE_HIST;
+		int x = t->hx[slot], y = t->hy[slot];
+		t->sx[i] = x;
+		t->sy[i] = y;
+		t->sa[i] = t->ha[slot];
+		if (x < x0) x0 = x;
+		if (x > x1) x1 = x;
+		if (y < y0) y0 = y;
+		if (y > y1) y1 = y;
+	}
+	t->x0 = x0; t->y0 = y0; t->x1 = x1; t->y1 = y1;
+}
+
+/* Segment of snake e within r of (x, y), or -1. */
+static int snake_tail_hit(const Enemy *e, int x, int y, int r)
+{
+	const SnakeTail *t = &tails[e->a0];
+	int reach = r + SEG_RADIUS;
+	if (x < t->x0 - reach || x > t->x1 + reach || y < t->y0 - reach || y > t->y1 + reach)
+		return -1;
+	int lim = sq6(reach);
+	for (int i = 0; i < SNAKE_SEGMENTS; i++)
+		if (dist2(t->sx[i] - x, t->sy[i] - y) < lim)
+			return i;
+	return -1;
 }
 
 int enemy_spawn(int type, int x, int y, int wave)
@@ -242,6 +395,28 @@ int enemy_spawn(int type, int x, int y, int wave)
 		e->a0 = rnd_fixed(15) + 1;
 		e->a1 = 1;
 		break;
+	case EN_SNAKE:
+		e->angle = rnd_fixed(TWO_PI);
+		e->a0 = idx - START_SNAKE;
+		snake_new_target(e);
+		snake_tail_reset(e);
+		snake_tail_update(e);
+		break;
+	case EN_BLACKHOLE:
+		e->a1 = F(1.5);
+		e->a5 = rnd_fixed(ONE);
+		e->a6 = 150;
+		break;
+	case EN_REPULSOR:
+		e->angle = rnd_fixed(TWO_PI);
+		e->a3 = 0;
+		e->a4 = -F(2);
+		e->a5 = -F(4);
+		break;
+	case EN_PROTON:
+		e->dx = rnd_signed(F(2));
+		e->dy = rnd_signed(F(2));
+		break;
 	}
 	return idx;
 }
@@ -249,27 +424,39 @@ int enemy_spawn(int type, int x, int y, int wave)
 /* ------------------------------------------------------------------------ */
 /* Explosions                                                               */
 
-/* World-space vertex i of e's model, as drawn. */
-static void model_vertex(const Enemy *e, int i, int c, int s, int *wx, int *wy)
+/* Where a model is drawn: position, rotation, scale. */
+typedef struct {
+	const Model *m;
+	int x, y;
+	int angle;
+	int sx, sy;
+	int flipped;
+} Pose;
+
+static inline Pose enemy_pose(const Enemy *e)
 {
-	const Model *m = types[e->type].model;
-	int lx = m->v[i][0], ly = m->v[i][1];
-	if (e->flipped) { int t = lx; lx = ly; ly = t; }
-	lx = fmul(lx, e->sx);
-	ly = fmul(ly, e->sy);
-	rotate2d(&lx, &ly, c, s);
-	*wx = e->hx + lx;
-	*wy = e->hy + ly;
+	return (Pose) { types[e->type].model, e->hx, e->hy, e->angle, e->sx, e->sy, e->flipped };
 }
 
-static void explode(Enemy *e)
+/* World-space vertex i of a posed model. */
+static void pose_vertex(const Pose *p, int i, int c, int s, int *wx, int *wy)
 {
-	const TypeInfo *t = &types[e->type];
-	const Model *m = t->model;
-	int c = fcos(e->angle), s = fsin(e->angle);
+	int lx = p->m->v[i][0], ly = p->m->v[i][1];
+	if (p->flipped) { int t = lx; lx = ly; ly = t; }
+	lx = fmul(lx, p->sx);
+	ly = fmul(ly, p->sy);
+	rotate2d(&lx, &ly, c, s);
+	*wx = p->x + lx;
+	*wy = p->y + ly;
+}
+
+/* Break a model into line fragments (enemies::explodeEntity). */
+static void explode_pose(const Pose *p, uint32_t rgb, int drift_x, int drift_y)
+{
+	const Model *m = p->m;
+	int c = fcos(p->angle), s = fsin(p->angle);
 
 	/* pen * 1.5, clamped */
-	uint32_t rgb = t->rgb;
 	uint32_t r = imin(255, ((rgb & 0xff) * 3) >> 1);
 	uint32_t g = imin(255, (((rgb >> 8) & 0xff) * 3) >> 1);
 	uint32_t b = imin(255, (((rgb >> 16) & 0xff) * 3) >> 1);
@@ -280,8 +467,8 @@ static void explode(Enemy *e)
 		frag_next = (frag_next + 1) % MAX_FRAGS;
 
 		int x0, y0, x1, y1;
-		model_vertex(e, m->e[i][0], c, s, &x0, &y0);
-		model_vertex(e, m->e[i][1], c, s, &x1, &y1);
+		pose_vertex(p, m->e[i][0], c, s, &x0, &y0);
+		pose_vertex(p, m->e[i][1], c, s, &x1, &y1);
 		f->x  = (x0 + x1) >> 1;
 		f->y  = (y0 + y1) >> 1;
 		f->hx = x0 - f->x;
@@ -289,15 +476,15 @@ static void explode(Enemy *e)
 
 		/* Fly outwards from the centre, +-1 rad, at 0.5 units a frame. */
 		int ux, uy;
-		if (!vec_unit((f->x - e->hx) << 4, (f->y - e->hy) << 4, &ux, &uy)) {
+		if (!vec_unit((f->x - p->x) << 4, (f->y - p->y) << 4, &ux, &uy)) {
 			int a = rnd() & 4095;
 			ux = icos(a);
 			uy = isin(a);
 		}
 		int var = rnd_signed(F(1));
 		rotate2d(&ux, &uy, fcos(var), fsin(var));
-		f->vx = (ux >> 1) + e->dx / 10;
-		f->vy = (uy >> 1) + e->dy / 10;
+		f->vx = (ux >> 1) + drift_x / 10;
+		f->vy = (uy >> 1) + drift_y / 10;
 
 		int rot = rnd_signed(F(.4));
 		f->c = fcos(rot);
@@ -306,6 +493,12 @@ static void explode(Enemy *e)
 		f->ttl = 100;
 		f->rgb = rgb;
 	}
+}
+
+static void explode(Enemy *e)
+{
+	Pose p = enemy_pose(e);
+	explode_pose(&p, types[e->type].rgb, e->dx, e->dy);
 }
 
 static void frags_update(void)
@@ -356,14 +549,104 @@ static void enemy_spawn_tiny(int x, int y, int vx, int vy)
 	e->dy = (vy * 14) / 10;
 }
 
+/* ------------------------------------------------------------------------ */
+/* Black holes                                                              */
+
+/* Hit radius (getRadius): 2.5 until shot; then it throbs and grows with
+ * strength, and is twice the drawn ring. */
+static int hole_draw_radius(const Enemy *e)
+{
+	if (!e->a0)
+		return F(2.5);
+	int r = F(2.5) + fmul(fsin(e->a4), F(.2));
+	return fmul(r, e->a1 + e->a2 / 10);
+}
+static int hole_radius(const Enemy *e) { return e->a0 ? hole_draw_radius(e) * 2 : F(2.5); }
+
+static void hole_feed(Enemy *e, int points)
+{
+	e->a6 += points * 2;
+	e->a1 += F(.06);
+	e->a3 += F(.14);
+}
+
+static void hole_destroy(Enemy *e, int points)
+{
+	if (points)
+		player_add_kill(points);
+	uint32_t c = types[EN_BLACKHOLE].rgb;
+	emit(e->x, e->y, 0, 0, 0, F(0.5), F(2.0), 50, 40, c);
+	emit(e->x, e->y, 0, 0, 0, F(0.1), F(0.6), 20, 60, c);
+	grid_push(e->x, e->y, F(50), F(3.5));
+	e->state = ST_INACTIVE;
+	e->wave  = 0;
+}
+
+/* Too much food: burst into 20 protons. */
+static void hole_burst(Enemy *e)
+{
+	for (int i = 0; i < 20; i++) {
+		int a = rnd() & 4095, d = rnd_fixed(10);
+		enemy_spawn(EN_PROTON, e->x + d * icos(a), e->y + d * isin(a), 0);
+	}
+	hole_destroy(e, 0);
+}
+
+/* Shot by a missile (entityBlackHole::hit). */
+static void hole_shot(Enemy *e)
+{
+	if (e->a0) {
+		e->a1 = (e->a1 * 4014) >> FX;   /* * .98 */
+		if (e->a1 < F(.7)) {
+			hole_destroy(e, e->a6);
+			return;
+		}
+	} else {
+		e->a0 = 1;
+		e->a2 = F(1.6);
+		e->a3 = 0;
+	}
+
+	/* A ring of white sparks flying out from the edge. */
+	int r = hole_draw_radius(e) + F(1);
+	for (int i = 0; i < 24; i++) {
+		int a = rnd() & 4095;
+		int ux = icos(a), uy = isin(a);
+		emit(e->x + fmul(ux, r), e->y + fmul(uy, r), ux, uy, 0, F(1.0), F(1.0), 1, 25,
+		     RGB(255, 255, 255));
+	}
+	e->a2 -= F(.2);
+}
+
+/* ------------------------------------------------------------------------ */
+
+static void snake_die(Enemy *e)
+{
+	SnakeTail *t = &tails[e->a0];
+	for (int i = 0; i < SNAKE_SEGMENTS; i++) {
+		Pose p = { &m_segment, t->sx[i], t->sy[i], t->sa[i], seg_width[i], SEG_HEIGHT, 0 };
+		explode_pose(&p, SEG_RGB, 0, 0);
+		if ((i & 3) == 0)
+			emit(p.x, p.y, 0, 0, 0, F(0.3), F(0.9), 3, 40, SEG_RGB);
+	}
+}
+
 static void enemy_hit(Enemy *e, int how, int hvx, int hvy)
 {
+	if (e->type == EN_BLACKHOLE) {
+		/* A bomb, the player's shield or the player dying. */
+		hole_destroy(e, 0);
+		return;
+	}
+
 	if (how == KILL_MISSILE)
 		player_add_kill(types[e->type].score);
 
 	explode(e);
-	e->state = ST_DESTROYED;
-	e->timer = 3;
+	if (e->type == EN_SNAKE)
+		snake_die(e);
+	e->timer = types[e->type].destroy_time;
+	e->state = e->timer ? ST_DESTROYED : ST_INACTIVE;
 	e->wave  = 0;
 
 	/* A spinner shot by a missile splits in two, either side of the line
@@ -377,6 +660,26 @@ static void enemy_hit(Enemy *e, int how, int hvx, int hvy)
 	}
 }
 
+/* Running black hole or snake tail within r of (x, y): returns the enemy
+ * index, with *tail set if it was a snake's tail. -1 if none. */
+static int find_hit_special(int x, int y, int r, int *tail)
+{
+	*tail = 0;
+	for (int i = START_BLACKHOLE; i < START_BLACKHOLE + POOL_BLACKHOLE; i++) {
+		const Enemy *e = &enemies[i];
+		if (e->state == ST_RUNNING && dist2(e->x - x, e->y - y) < sq6(r + hole_radius(e)))
+			return i;
+	}
+	for (int i = START_SNAKE; i < START_SNAKE + POOL_SNAKE; i++) {
+		const Enemy *e = &enemies[i];
+		if (e->state == ST_RUNNING && snake_tail_hit(e, x, y, r) >= 0) {
+			*tail = 1;
+			return i;
+		}
+	}
+	return -1;
+}
+
 void enemies_bullets_collide(void)
 {
 	for (int i = 0; i < MAX_BULLETS; i++) {
@@ -387,6 +690,14 @@ void enemies_bullets_collide(void)
 		if (hit >= 0) {
 			b->alive = 0;
 			enemy_hit(&enemies[hit], KILL_MISSILE, b->vx, b->vy);
+			continue;
+		}
+		int tail;
+		hit = find_hit_special(b->x, b->y, F(1), &tail);
+		if (hit >= 0) {
+			b->alive = 0;              /* snake tails just soak up missiles */
+			if (enemies[hit].type == EN_BLACKHOLE)
+				hole_shot(&enemies[hit]);
 		}
 	}
 }
@@ -405,6 +716,10 @@ void enemies_player_collide(void)
 	if (player.state != ST_RUNNING)
 		return;
 	int hit = find_hit(player.x, player.y, F(1.5));   /* PC: player radius * .75 */
+	if (hit < 0) {
+		int tail;   /* touching a snake's tail counts as touching the snake */
+		hit = find_hit_special(player.x, player.y, F(1.5), &tail);
+	}
 	if (hit < 0)
 		return;
 
@@ -553,6 +868,167 @@ static void run_mayfly(Enemy *e)
 	limit(e, F(.45), 3686);
 }
 
+/* Snake head (entitySnake::run): steer towards a wandering target, always
+ * thrusting forwards. The tail follows the head's history. */
+static void run_snake(Enemy *e)
+{
+	if (approx_len((e->a2 - e->x) >> 6, (e->a3 - e->y) >> 6) < (10 << 6))
+		snake_new_target(e);
+
+	/* The PC compares the raw angles without wrapping them; so does this. */
+	int diff = fatan2(e->a3 - e->y, e->a2 - e->x) - HALF_PI;
+	if (iabs(diff) > F(.1)) {
+		if (e->angle < diff)
+			e->rot += F(.005);
+		else if (e->angle > diff)
+			e->rot -= F(.005);
+	}
+	e->rot = (e->rot * 4014) >> FX;               /* * .98 */
+	e->rot = clampi(e->rot, -F(2), F(2));
+
+	e->vx -= fsin(e->angle);                      /* (0, 1) rotated */
+	e->vy += fcos(e->angle);
+	clamp2d(&e->vx, &e->vy, F(.6));
+	e->vx = (e->vx * 3891) >> FX;                 /* * .95 */
+	e->vy = (e->vy * 3891) >> FX;
+
+	/* Record where the head is before it moves: the first segment sits
+	 * there. */
+	SnakeTail *t = &tails[e->a0];
+	if (++e->a1 >= SNAKE_HIST)
+		e->a1 = 0;
+	t->hx[e->a1] = e->x;
+	t->hy[e->a1] = e->y;
+	t->ha[e->a1] = (int16_t) wrap_angle(e->angle);
+}
+
+/* The black hole's pull on the grid and particles: a slow throb between
+ * .5 and 1.25 (entityBlackHole::run). Advances the throb. */
+static int hole_throb(Enemy *e)
+{
+	int s = fsin(e->a5);
+	e->a5 = wrap_angle(e->a5 + (iabs(s) > F(.7) ? F(.2) : F(.04)));
+	if (s > 0)
+		s >>= 1;
+	return ((s + ONE) >> 1) + F(.5);
+}
+
+static void run_blackhole(Enemy *e)
+{
+	e->a4 = wrap_angle(e->a4 + (e->a0 ? e->a1 >> 1 : F(.5)));
+
+	clamp2d(&e->vx, &e->vy, F(.2));
+	e->vx = (e->vx * 3932) >> FX;                 /* * .96 */
+	e->vy = (e->vy * 3932) >> FX;
+	clamp2d(&e->dx, &e->dy, F(.8));
+
+	if (e->a0) {
+		/* Grows stronger on its own, and bursts past 2.3. */
+		e->a1 += 1 + ((frame_count & 3) == 0);    /* +.0003 */
+		if (e->a1 > F(2.3)) {
+			hole_burst(e);
+			return;
+		}
+
+		/* Wobble from being shot or fed. */
+		if (e->a2 > 0)      e->a3 -= F(.01);
+		else if (e->a2 < 0) e->a3 += F(.01);
+		e->a3 = (e->a3 * 3891) >> FX;
+		e->a2 += e->a3;
+		e->a2 = (e->a2 * 3891) >> FX;
+
+		/* Suck the grid in: PC strength -15 to -37.5 over radius 6. Wider
+		 * here because the grid is 4 times coarser. */
+		int throb = hole_throb(e);
+		grid_push(e->x, e->y, F(8), -fmul(throb, F(1.9)));
+
+		/* Sparks of random colours drifting around it. */
+		if ((rnd() % 5) < 3) {
+			int a = rnd() & 4095;
+			int r = rnd_fixed(hole_draw_radius(e) * 8 >> FX) * ONE;
+			uint32_t c = RGB(rnd() & 255, rnd() & 255, rnd() & 255);
+			emit(e->x + fmul(icos(a), r), e->y + fmul(isin(a), r), 0, 0, 0,
+			     F(.05), F(.1), 1, 90, c);
+		}
+	}
+
+	/* Drift towards the player. */
+	int ux, uy;
+	vec_unit(player.x - e->x, player.y - e->y, &ux, &uy);
+	e->vx += fmul(ux, F(.002));
+	e->vy += fmul(uy, F(.002));
+	e->vx = (e->vx * 4014) >> FX;                 /* * .98 */
+	e->vy = (e->vy * 4014) >> FX;
+}
+
+/* Repulsor (entityRepulsor::run): turn to face the player, charge, and
+ * pause to rethink when the player slips more than 60 degrees aside.
+ * Raises its shield when a missile comes within 40 units. */
+enum { REP_AIMING, REP_CHARGING, REP_THINKING };
+
+static void run_repulsor(Enemy *e)
+{
+	e->a2 = 0;
+	for (int i = 0; i < MAX_BULLETS; i++) {
+		const Bullet *b = &bullets[i];
+		if (b->alive && approx_len((b->x - e->x) >> 6, (b->y - e->y) >> 6) < (40 << 6)) {
+			e->a2 = 1;
+			break;
+		}
+	}
+	if (e->a2) {
+		/* The PC advances the shield lines twice a frame while they're up. */
+		int *v[3] = { &e->a3, &e->a4, &e->a5 };
+		for (int i = 0; i < 3; i++) {
+			*v[i] += F(.2);
+			if (*v[i] >= F(6))
+				*v[i] -= F(6);
+		}
+	} else {
+		e->a3 = F(.1);
+		e->a4 = -F(1.9);
+		e->a5 = -F(3.9);
+	}
+
+	int target = fatan2(player.y - e->y, player.x - e->x) - HALF_PI;
+	int diff = diff_angle(e->angle, target);
+
+	switch (e->a0) {
+	case REP_CHARGING:
+		e->vx -= fmul(fsin(e->angle), F(.07));
+		e->vy += fmul(fcos(e->angle), F(.07));
+		if (iabs(diff) > F(1.0472) && --e->a1 <= 0) {   /* 60 degrees */
+			e->a0 = REP_THINKING;
+			e->a1 = 10;
+		}
+		e->angle -= fmul(diff, F(.035));
+		break;
+	case REP_AIMING:
+		if (iabs(diff) < F(.2)) {
+			e->a0 = REP_CHARGING;
+			e->a1 = 20;
+		} else {
+			e->angle -= fmul(diff, F(.05));
+		}
+		break;
+	default:
+		if (--e->a1 <= 0)
+			e->a0 = REP_AIMING;
+		break;
+	}
+	e->vx = (e->vx * 3891) >> FX;                 /* * .95 */
+	e->vy = (e->vy * 3891) >> FX;
+}
+
+static void run_proton(Enemy *e)
+{
+	int ux, uy;
+	vec_unit(player.x - e->x, player.y - e->y, &ux, &uy);
+	e->vx += fmul(ux, F(.1));
+	e->vy += fmul(uy, F(.1));
+	clamp2d(&e->vx, &e->vy, fmul(F(.6), e->aggr));
+}
+
 /* entity::run: movement, arena bounds, drift decay. */
 static void entity_run(Enemy *e)
 {
@@ -568,9 +1044,17 @@ static void entity_run(Enemy *e)
 	if (e->angle <= -TWO_PI) e->angle += TWO_PI;
 
 	int hit = arena_clamp(&e->x, &e->y, types[e->type].radius);
-	if (hit && e->type == EN_WANDERER) {
-		if (hit & 1) e->vx = -e->vx;
-		if (hit & 2) e->vy = -e->vy;
+	if (hit) {
+		switch (e->type) {
+		case EN_WANDERER: case EN_BLACKHOLE: case EN_PROTON:   /* bounce */
+			if (hit & 1) e->vx = -e->vx;
+			if (hit & 2) e->vy = -e->vy;
+			break;
+		case EN_REPULSOR:                                      /* bounce, slowed */
+			e->vx = (hit & 1) ? -e->vx >> 1 : e->vx >> 1;
+			e->vy = (hit & 2) ? -e->vy >> 1 : e->vy >> 1;
+			break;
+		}
 	}
 	e->dx = (e->dx * 3891) >> FX;                 /* * .95 */
 	e->dy = (e->dy * 3891) >> FX;
@@ -590,8 +1074,25 @@ static void enemy_run(Enemy *e)
 	case EN_SPINNER:     run_spinner(e);  break;
 	case EN_TINYSPINNER: run_tiny(e);     break;
 	case EN_MAYFLY:      run_mayfly(e);   break;
+	case EN_SNAKE:       run_snake(e);    break;
+	case EN_REPULSOR:    run_repulsor(e); break;
+	case EN_PROTON:      run_proton(e);   break;
+	case EN_BLACKHOLE:
+		run_blackhole(e);
+		if (e->state != ST_RUNNING)
+			return;   /* burst */
+		break;
 	}
 	entity_run(e);
+
+	if (e->type == EN_BLACKHOLE) {
+		/* Keep the whole (grown) hole on the grid, bouncing. */
+		int hit = arena_clamp(&e->x, &e->y, hole_radius(e));
+		if (hit & 1) e->vx = -e->vx;
+		if (hit & 2) e->vy = -e->vy;
+		e->hx = e->x;
+		e->hy = e->y;
+	}
 }
 
 /* Push overlapping enemies apart (enemies::run).
@@ -673,6 +1174,150 @@ static void separate(void)
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* Black hole gravity (blackholes::run)                                     */
+
+/* k / max(d, r)^2 in 20.12, for d and r in 26.6. */
+static inline int inverse_square(int k, int d6, int r6)
+{
+	int d = imax(d6, imax(r6, 64));
+	return (k << 6) / ((d * d) >> 6);
+}
+
+static void hole_gravity(int i)
+{
+	Enemy *h = &enemies[i];
+	int R = hole_radius(h), R6 = R >> 6;
+
+	/* The ship. */
+	if (player.state == ST_RUNNING) {
+		int dx6 = (h->x - player.x) >> 6, dy6 = (h->y - player.y) >> 6;
+		int d6 = approx_len(dx6, dy6);
+		if (d6 >= R6 && d6 > 0) {
+			int f = inverse_square(F(2.4), d6, R6);
+			player.dx += (dx6 * f) / d6;
+			player.dy += (dy6 * f) / d6;
+		}
+	}
+
+	for (int j = 0; j < MAX_ENEMIES; j++) {
+		Enemy *e = &enemies[j];
+		if (j == i || e->state != ST_RUNNING)
+			continue;
+		int dx6 = (h->x - e->x) >> 6, dy6 = (h->y - e->y) >> 6;   /* towards the hole */
+		if (iabs(dx6) > (40 << 6) || iabs(dy6) > (40 << 6))
+			continue;   /* pull under .01: not worth the divides */
+		int d6 = approx_len(dx6, dy6);
+		if (d6 == 0)
+			d6 = 1;
+		int ux = (dx6 << FX) / d6, uy = (dy6 << FX) / d6;
+
+		if (e->type == EN_BLACKHOLE) {
+			if (d6 < (6 << 6)) {
+				/* Two holes this close merge into one. */
+				h->x = (h->x + e->x) >> 1;
+				h->y = (h->y + e->y) >> 1;
+				h->a1 = imax(h->a1, e->a1);
+				hole_feed(h, e->a6);
+				hole_feed(h, 0);
+				hole_destroy(e, 0);
+				continue;
+			}
+			if (d6 < ((R + hole_radius(e)) >> 6)) {
+				/* Too close: push the other one away. */
+				int f = inverse_square(F(6), d6, R6);
+				e->dx -= fmul(ux, f);
+				e->dy -= fmul(uy, f);
+			}
+		}
+
+		if (d6 < ((R + types[e->type].radius) >> 6)) {
+			/* An active hole shoves itself off anything it overlaps. */
+			h->vx += fmul(ux, F(.2));
+			h->vy += fmul(uy, F(.2));
+		}
+
+		if (d6 < R6) {
+			/* Swallowed. */
+			h->dx += e->dx >> 2;
+			h->dy += e->dy >> 2;
+			if (e->type == EN_BLACKHOLE) {
+				e->a0 = 1;          /* wakes the other hole up */
+				e->a2 = F(2);
+				e->a3 = 0;
+				grid_push(e->x, e->y, F(20), F(.5));
+			} else {
+				enemy_hit(e, KILL_OTHER, 0, 0);
+			}
+			hole_feed(h, types[e->type].score);
+			grid_push(h->x, h->y, F(30), F(1.2));
+		} else {
+			/* Pull, curving slightly (+.4 rad). */
+			int f = inverse_square(F(16), d6, R6);
+			int gx = fmul(ux, f), gy = fmul(uy, f);
+			rotate2d(&gx, &gy, 3773, 1595);
+			e->dx += gx;
+			e->dy += gy;
+		}
+	}
+}
+
+static void holes_update(void)
+{
+	num_holes = 0;
+	for (int i = START_BLACKHOLE; i < START_BLACKHOLE + POOL_BLACKHOLE; i++) {
+		Enemy *h = &enemies[i];
+		if (h->state != ST_RUNNING || !h->a0)
+			continue;
+		hole_gravity(i);
+		if (h->state != ST_RUNNING)
+			continue;
+		Hole *o = &holes[num_holes++];
+		o->x = h->x;
+		o->y = h->y;
+		o->r = hole_radius(h);
+		/* The PC's particle pull is the grid attractor's strength, 15-37.5. */
+		int s = fsin(h->a5);
+		if (s > 0)
+			s >>= 1;
+		o->pull = fmul(((s + ONE) >> 1) + F(.5), F(30));
+	}
+}
+
+/* Repulsor shields push a missile aside if it comes at the repulsor's face
+ * within 25 units (entityRepulsor::repelEntity). Active black holes within
+ * 20 units turn missiles heading at them away (entityPlayerMissile::run). */
+void enemies_steer_bullet(Bullet *b)
+{
+	for (int i = START_REPULSOR; i < START_REPULSOR + POOL_REPULSOR; i++) {
+		const Enemy *r = &enemies[i];
+		if (r->state != ST_RUNNING || !r->a2)
+			continue;
+		int dx = b->x - r->x, dy = b->y - r->y;
+		if (approx_len(dx >> 6, dy >> 6) >= (25 << 6))
+			continue;
+		int a = fatan2(dy, dx);
+		int diff = diff_angle(r->angle + HALF_PI, a);
+		if (iabs(diff) < F(.75)) {
+			int k = diff > 0 ? F(.06) : -F(.06);
+			b->dx += fmul(fsin(a), k);
+			b->dy -= fmul(fcos(a), k);
+		}
+	}
+
+	for (int i = 0; i < num_holes; i++) {
+		const Hole *h = &holes[i];
+		int dx = h->x - b->x, dy = h->y - b->y;
+		if (approx_len(dx >> 6, dy >> 6) >= (20 << 6))
+			continue;
+		int diff = diff_angle(fatan2(dy, dx), fatan2(b->vy, b->vx));
+		if (iabs(diff) < F(.8)) {
+			int t = -diff / 10;
+			rotate2d(&b->vx, &b->vy, fcos(t), fsin(t));
+		}
+	}
+}
+
 void enemies_update(void)
 {
 	num_live_bullets = 0;
@@ -714,6 +1359,13 @@ void enemies_update(void)
 		}
 	}
 
+	for (int i = START_SNAKE; i < START_SNAKE + POOL_SNAKE; i++) {
+		int st = enemies[i].state;
+		if (st == ST_SPAWNING || st == ST_RUNNING || st == ST_INDICATING)
+			snake_tail_update(&enemies[i]);
+	}
+	holes_update();
+
 	buckets_build();
 	separate();
 	frags_update();
@@ -722,24 +1374,19 @@ void enemies_update(void)
 /* ------------------------------------------------------------------------ */
 /* Drawing                                                                  */
 
-static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
+static void draw_pose(const Pose *p, uint32_t rgb)
 {
-	const Model *m = types[e->type].model;
-	int c = fcos(e->angle), s = fsin(e->angle);
-	int ex = e->sx, ey = e->sy;
-	if (scale_mul != ONE) {
-		ex = fmul(ex, scale_mul);
-		ey = fmul(ey, scale_mul);
-	}
-	/* One scale-then-rotate matrix per enemy instead of per vertex. */
-	int m00 = fmul(ex, c), m01 = -fmul(ey, s);
-	int m10 = fmul(ex, s), m11 =  fmul(ey, c);
-	if (e->flipped) {
+	const Model *m = p->m;
+	int c = fcos(p->angle), s = fsin(p->angle);
+	/* One scale-then-rotate matrix per model instead of per vertex. */
+	int m00 = fmul(p->sx, c), m01 = -fmul(p->sy, s);
+	int m10 = fmul(p->sx, s), m11 =  fmul(p->sy, c);
+	if (p->flipped) {
 		int t = m00; m00 = m01; m01 = t;
 		t = m10; m10 = m11; m11 = t;
 	}
-	int ox = to_sx(e->hx), oy = to_sy(e->hy);
-	int sx[9], sy[9];
+	int ox = to_sx(p->x), oy = to_sy(p->y);
+	int sx[14], sy[14];
 	for (int i = 0; i < m->nverts; i++) {
 		int lx = m->v[i][0], ly = m->v[i][1];
 		sx[i] = ox + ((lx * m00 + ly * m01) >> (FX + PX_SHIFT));
@@ -751,25 +1398,132 @@ static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
 	}
 }
 
+static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
+{
+	Pose p = enemy_pose(e);
+	if (scale_mul != ONE) {
+		p.sx = fmul(p.sx, scale_mul);
+		p.sy = fmul(p.sy, scale_mul);
+	}
+	draw_pose(&p, rgb);
+}
+
+/* Snake tail. p: 0..256 spawn progress (segments grow sideways), 256 when
+ * running. */
+static void draw_tail(const Enemy *e, int p, uint32_t rgb)
+{
+	const SnakeTail *t = &tails[e->a0];
+	if (to_sx(t->x1) < -8 || to_sx(t->x0) > SCREEN_W + 8 ||
+	    to_sy(t->y1) < -8 || to_sy(t->y0) > SCREEN_H + 8)
+		return;
+	for (int i = 0; i < SNAKE_SEGMENTS; i++) {
+		int px = to_sx(t->sx[i]), py = to_sy(t->sy[i]);
+		if (px < -8 || px > SCREEN_W + 8 || py < -8 || py > SCREEN_H + 8)
+			continue;
+		Pose ps = { &m_segment, t->sx[i], t->sy[i], t->sa[i],
+		            (seg_width[i] * p) >> 8, SEG_HEIGHT, 0 };
+		draw_pose(&ps, rgb);
+	}
+}
+
+static void draw_hole(const Enemy *e, int scale, uint32_t rgb)
+{
+	int r = fmul(hole_draw_radius(e), scale);
+	if (r < F(.3))
+		return;
+	int segs = clampi((r >> FX) * 4 + 12, 12, 48);
+	gfx_circle(Z_ENEMIES, e->x, e->y, r, rgb, segs);
+}
+
+static void draw_blackhole(const Enemy *e, int spawn_p)
+{
+	if (spawn_p < 256) {
+		/* Rings closing in (entityBlackHole::draw). */
+		int k = F(1) - (spawn_p << 4);           /* 1 -> 0 */
+		draw_hole(e, F(1) - k, rgb_scale(types[EN_BLACKHOLE].rgb, spawn_p));
+		draw_hole(e, (F(1.25) - k) * 4, rgb_scale(types[EN_BLACKHOLE].rgb, imax(0, 192 - spawn_p)));
+		return;
+	}
+	if (e->a0) {
+		/* Active: a hot white ring inside a dark red one. */
+		draw_hole(e, F(1), RGB(255, 235, 235));
+		int r = hole_draw_radius(e) + F(.6);
+		gfx_circle(Z_ENEMIES, e->x, e->y, r, RGB(150, 40, 40), 48);
+	} else {
+		/* Asleep: a dim pulsing ring. */
+		int k = 180 + (fsin(e->a4) >> 6);       /* 116 .. 244 */
+		draw_hole(e, F(1), rgb_scale(types[EN_BLACKHOLE].rgb, k));
+	}
+}
+
+/* The repulsor's three shield lines, sweeping outwards from its face. */
+static void draw_shields(const Enemy *e)
+{
+	int c = fcos(e->angle), s = fsin(e->angle);
+	const int v[3] = { e->a3, e->a4, e->a5 };
+	for (int i = 0; i < 3; i++) {
+		if (v[i] < F(1))
+			continue;
+		/* (+-8v, 20v) times the PC's .12 scale */
+		int lx = fmul(v[i], F(.96)), ly = fmul(v[i], F(2.4));
+		int x0 = -lx, y0 = ly, x1 = lx, y1 = ly;
+		rotate2d(&x0, &y0, c, s);
+		rotate2d(&x1, &y1, c, s);
+		gfx_line_world(Z_ENEMIES, e->x + x0, e->y + y0, e->x + x1, e->y + y1,
+		               types[EN_REPULSOR].rgb);
+	}
+}
+
 void enemies_draw(void)
 {
 	for (int i = 0; i < MAX_ENEMIES; i++) {
 		const Enemy *e = &enemies[i];
 		if (e->state == ST_INACTIVE || e->state == ST_DESTROYED)
 			continue;
+		const TypeInfo *t = &types[e->type];
+
+		if (e->type == EN_SNAKE) {
+			/* Its tail can be on screen when its head isn't. */
+			if (e->state == ST_INDICATING) {
+				if ((e->timer / t->blink_div) & 1) {
+					draw_model(e, ONE, t->rgb);
+					draw_tail(e, 256, SEG_RGB);
+				}
+				continue;
+			}
+			int p = 256;
+			if (e->state == ST_SPAWNING) {
+				p = 256 - (e->timer * 256) / t->spawn_time;
+				int ghost = F(1) + fmul(F(3), F(1) - (p << 4));
+				draw_model(e, ghost, rgb_scale(t->rgb, 256 - p));
+			}
+			draw_model(e, ONE, t->rgb);
+			draw_tail(e, p, p < 256 ? rgb_scale(SEG_RGB, p) : SEG_RGB);
+			continue;
+		}
 
 		/* Skip anything well off screen. */
 		int px = to_sx(e->hx), py = to_sy(e->hy);
-		if (px < -48 || px > SCREEN_W + 48 || py < -48 || py > SCREEN_H + 48)
+		if (px < -64 || px > SCREEN_W + 64 || py < -64 || py > SCREEN_H + 64)
 			continue;
 
-		const TypeInfo *t = &types[e->type];
+		if (e->type == EN_BLACKHOLE) {
+			if (e->state == ST_INDICATING) {
+				if ((e->timer / t->blink_div) & 1)
+					draw_hole(e, F(1), t->rgb);
+			} else {
+				int p = e->state == ST_SPAWNING ? 256 - (e->timer * 256) / t->spawn_time : 256;
+				draw_blackhole(e, p);
+			}
+			continue;
+		}
+
 		if (e->state == ST_INDICATING) {
 			if ((e->timer / t->blink_div) & 1)
 				draw_model(e, ONE, t->rgb);
 			continue;
 		}
-		if (e->state == ST_SPAWNING) {
+		if (e->state == ST_SPAWNING && t->spawn_time) {
 			int p = 256 - (e->timer * 256) / t->spawn_time;   /* 0 -> 256 */
 			if (e->type == EN_TINYSPINNER) {
 				/* Fades from white-pink to its normal colour. */
@@ -782,6 +1536,18 @@ void enemies_draw(void)
 			draw_model(e, ghost, rgb_scale(t->rgb, 256 - p));
 		}
 		draw_model(e, ONE, t->rgb);
+		if (e->type == EN_REPULSOR && e->state == ST_RUNNING && e->a2)
+			draw_shields(e);
 	}
 	frags_draw();
+}
+
+/* Debug: one snake, one black hole and one repulsor, 30 units from the
+ * ship. */
+void enemies_debug_spawn_specials(void)
+{
+	static const int type[3] = { EN_SNAKE, EN_BLACKHOLE, EN_REPULSOR };
+	int a = rnd() & 4095;
+	for (int i = 0; i < 3; i++, a += 1365)
+		enemy_spawn(type[i], player.x + 30 * icos(a), player.y + 30 * isin(a), 0);
 }

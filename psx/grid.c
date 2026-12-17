@@ -119,12 +119,13 @@ static int disc_constant(int s, int r6)
 		/* Three 32-bit divides: libgcc's 64-bit divide uses MIPS32 clz, which
 		 * the R3000 doesn't have. */
 		unsigned q = 0;
+		unsigned as = (unsigned) iabs(s);   /* negative s pulls (black holes) */
 		if (r6 > 0) {
-			q = ((unsigned) s * 3195u << 4) / (unsigned) r6;
+			q = (as * 3195u << 4) / (unsigned) r6;
 			q = (q << 7) / (unsigned) r6;
 			q = (q << 7) / (unsigned) r6;
 		}
-		last_c  = (int) q;
+		last_c  = s < 0 ? -(int) q : (int) q;
 		last_s  = s;
 		last_r6 = r6;
 	}

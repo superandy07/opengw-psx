@@ -12,6 +12,7 @@
  * Debug keys (hold L2):
  *   L2 + R2        invincible on/off
  *   L2 + triangle  spawn index +4 (harder enemies, bigger waves)
+ *   L2 + circle    spawn a snake, a black hole and a repulsor nearby
  *   L2 + SELECT    grid glow on/off
  *   L2 + L1        grid passes per frame (1-4)
  *
@@ -138,6 +139,7 @@ static void handle_buttons(const Input *in)
 	if (in->held & PAD_L2) {
 		if (in->pressed & PAD_R2)       player.invincible ^= 1;
 		if (in->pressed & PAD_TRIANGLE) spawner_debug_advance(4);
+		if (in->pressed & PAD_CIRCLE)   enemies_debug_spawn_specials();
 		if (in->pressed & PAD_SELECT)   grid_glow ^= 1;
 		if (in->pressed & PAD_L1)       grid_passes = (grid_passes % 4) + 1;
 		return;

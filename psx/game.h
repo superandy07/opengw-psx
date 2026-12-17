@@ -40,6 +40,15 @@ int  fsin(int a);                           /* a in radians, 20.12 */
 int  fcos(int a);
 int  wrap_angle(int a);                     /* into [0, 2pi) */
 int  vec_unit(int dx, int dy, int *ux, int *uy);  /* returns length */
+int  fatan2(int y, int x);                  /* radians in [0, 2pi) */
+int  diff_angle(int a1, int a2);            /* a1 - a2 in (-pi, pi] */
+/* Length estimate, max + 3/8 min: within 7%, no square root. */
+static inline int approx_len(int x, int y)
+{
+	x = x < 0 ? -x : x;
+	y = y < 0 ? -y : y;
+	return x > y ? x + ((y * 3) >> 3) : y + ((x * 3) >> 3);
+}
 int  vec_len_small(int x, int y);           /* exact for |v| < ~5 units */
 void clamp2d(int *x, int *y, int max);      /* for small vectors (speeds) */
 static inline void rotate2d(int *x, int *y, int c, int s)
@@ -148,6 +157,7 @@ typedef struct {
 	int x, y;
 	int hx, hy;             /* heading, unit vector */
 	int vx, vy;             /* this frame's movement, for bullet inheritance */
+	int dx, dy;             /* drift: black holes pull the ship */
 	int shield;             /* frames of shield left */
 	int fire_timer, bomb_timer;
 	int lives, bombs;
@@ -162,6 +172,7 @@ extern Player player;
 #define MAX_BULLETS 96
 typedef struct {
 	int x, y, vx, vy;
+	int dx, dy;             /* drift: repulsor shields push bullets aside */
 	int alive;
 } Bullet;
 extern Bullet bullets[MAX_BULLETS];
@@ -180,6 +191,7 @@ int  bomb_active(void);
 
 enum {
 	EN_WANDERER, EN_GRUNT, EN_SPINNER, EN_TINYSPINNER, EN_WEAVER, EN_MAYFLY,
+	EN_SNAKE, EN_BLACKHOLE, EN_REPULSOR, EN_PROTON,
 	EN_NUM_TYPES
 };
 
@@ -197,6 +209,18 @@ void enemies_bullets_collide(void);
 void enemies_player_collide(void);
 void enemies_bomb(int x, int y, int r_inner, int r_outer);
 void enemies_destroy_all(int except);
+void enemies_steer_bullet(Bullet *b);   /* black holes bend, repulsors deflect */
+void enemies_debug_spawn_specials(void);
+
+/* Active black holes, for particles (refreshed by enemies_update). */
+#define MAX_HOLES 8
+typedef struct {
+	int x, y;
+	int r;      /* hit radius */
+	int pull;   /* grid/particle attractor strength, 20.12 */
+} Hole;
+extern Hole holes[MAX_HOLES];
+extern int  num_holes;
 
 /* ------------------------------------------------------------------------ */
 /* Spawner (spawner.c)                                                       */

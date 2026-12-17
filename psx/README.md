@@ -3,7 +3,7 @@
 A work-in-progress port of OpenGW to the original PlayStation, written in C
 against [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK).
 
-It plays: the warping grid, the player ship, six of the enemy types, the
+It plays: the warping grid, the player ship, all ten enemy types, the
 original spawner, bombs, scoring, lives and game over.
 
 ![Contact sheet](shots/contact_sheet.png)
@@ -15,10 +15,13 @@ original spawner, bombs, scoring, lives and game over.
 | Spring grid | Ported. Only the 34×23 points the PC version draws are simulated, in fixed point |
 | Player ship, two-stream fire, bombs | Ported (weapon pattern 1 only) |
 | Grunt, wanderer, weaver, spinner, tiny spinner, mayfly | Ported, models and behaviour from the PC sources |
-| Spawner | Ported: difficulty curve, random spawns, swarm and rush waves |
+| Snake | Ported. The 23-segment tail follows a history of the head's positions; the tail is deadly to touch and soaks up bullets |
+| Black hole | Ported. Shoot it once to wake it; then it pulls in enemies, particles, the grid, the ship and passing bullets, and grows as it feeds. Shoot it down for its points, or it bursts into protons |
+| Repulsor | Ported: aims, charges and rethinks; its shield deflects bullets aimed at its face |
+| Proton | Ported (octagons rather than 16-sided circles) |
+| Spawner | Ported: difficulty curve, random spawns, swarm and rush waves for every type |
 | Scoring | Multiplier every 25 kills (up to ×6), extra life every 75,000, extra bomb every 100,000 |
 | Explosions and particles | Line fragments for enemies; up to 512 particles (the PC uses 3000) |
-| Snakes, black holes and their protons, repulsors | Not yet. The spawner skips them |
 | Weapon patterns 2 and 3 | Not yet |
 | Sound, attract mode, high scores | Not yet |
 
@@ -42,6 +45,7 @@ Debug keys (hold L2):
 |---|---|
 | L2 + R2 | Invincible on/off |
 | L2 + △ | Spawn index +4 (harder enemies, bigger waves) |
+| L2 + ○ | Spawn a snake, a black hole and a repulsor near the ship |
 | L2 + SELECT | Grid glow on/off |
 | L2 + L1 | Grid passes per frame, 1 → 4 |
 
@@ -95,7 +99,8 @@ The `mipsel-linux-gnu` cross compiler from apt works, with caveats:
 game's `perf_stats` block from emulator RAM, logs it every second, saves
 screenshots and quits after 4,500 frames (75 seconds):
 
-- **Frames 0–1500:** normal play, moving and firing, with two bombs.
+- **Frames 0–1500:** normal play, moving and firing, with two bombs. At
+  frame 250 a debug key spawns a snake, a black hole and a repulsor.
 - **Frames 1500–4500:** stress test. It turns on invincibility and raises the
   spawn index to about 21 (near the top of the difficulty curve), which keeps
   100–150 enemies on screen. Bombs every 10 seconds.
@@ -122,8 +127,9 @@ Percentages are of one 60Hz frame; over 100% means the game slows down.
 | Scene | Frame time | FPS |
 |---|---|---|
 | Normal play, 0–20 enemies | 52–63% | 60, no dropped frames |
+| Normal play plus a snake, black hole and repulsor | 55–79% | 60 (1 dropped frame in 1,500) |
 | Stress, ~100 enemies | ~110–130% | ~45–55 |
-| Stress, 120–150 enemies, bombs and explosions | ~140–170% (peak 195%) | ~35–45 |
+| Stress, 120–150 enemies (with snakes and black holes), bombs and explosions | ~140–175% (peak 253%) | ~35–45 |
 
 Rough budget: the grid costs about 25% of a frame, the HUD, ship and
 particles about 25%, and each enemy about 0.6%. That leaves room for roughly

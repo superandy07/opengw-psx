@@ -51,6 +51,28 @@ void emit(int x, int y, int dx, int dy, int spread, int speed_min, int speed_rnd
 	}
 }
 
+/* Active black holes pull particles in (attractor::evaluateParticle):
+ * pull / 2 / d^2, curving by .25 rad, with d at least the attractor's
+ * radius of 6. Inside the hole they fade fast (particle.cpp). */
+static void hole_pull(Particle *p, const Hole *h)
+{
+	int dx6 = (h->x - p->x) >> 6, dy6 = (h->y - p->y) >> 6;
+	if (iabs(dx6) > (40 << 6) || iabs(dy6) > (40 << 6))
+		return;
+	int d6 = approx_len(dx6, dy6);
+	if (d6 < (h->r >> 6)) {
+		p->life = (p->life * 7) >> 3;
+		if (d6 == 0)
+			return;
+	}
+	int dc = imax(d6, 6 << 6);
+	int acc = (h->pull * 32) / ((dc * dc) >> 6);   /* pull * 2048 / dc^2 */
+	int ax = (dx6 * acc) / d6, ay = (dy6 * acc) / d6;
+	rotate2d(&ax, &ay, 3969, 1013);                  /* cos/sin(.25) */
+	p->vx = clampi(p->vx + ax, -F(2), F(2));
+	p->vy = clampi(p->vy + ay, -F(2), F(2));
+}
+
 void particles_update(void)
 {
 	particles_alive = 0;
@@ -60,6 +82,9 @@ void particles_update(void)
 			continue;
 		p->life--;
 		particles_alive++;
+
+		for (int h = 0; h < num_holes; h++)
+			hole_pull(p, &holes[h]);
 
 		p->vx = (p->vx * PARTICLE_DRAG) >> FX;
 		p->vy = (p->vy * PARTICLE_DRAG) >> FX;

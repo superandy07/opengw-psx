@@ -64,3 +64,42 @@ int arena_clamp(int *x, int *y, int r)
 	else if (*y > ARENA_HF - r) { *y = ARENA_HF - r; hit |= 2; }
 	return hit;
 }
+
+/* atan2 in radians (20.12), in [0, 2pi). Octant reduction plus
+ * atan(z) ~ z * (pi/4 + 0.273 * (1 - z)) for 0 <= z <= 1, good to ~0.004 rad.
+ * PSn00bSDK has no atan2 of its own. */
+int fatan2(int y, int x)
+{
+	int ax = iabs(x), ay = iabs(y);
+	if (ax == 0 && ay == 0)
+		return 0;
+	/* Scale down so z's numerator can't overflow. */
+	while (ax > 0x7ffff || ay > 0x7ffff) {
+		ax >>= 1;
+		ay >>= 1;
+	}
+	int z, a;
+	if (ay <= ax) {
+		z = (ay << FX) / ax;
+		a = (z * (3217 + ((1118 * (ONE - z)) >> FX))) >> FX;
+	} else {
+		z = (ax << FX) / ay;
+		a = HALF_PI - ((z * (3217 + ((1118 * (ONE - z)) >> FX))) >> FX);
+	}
+	if (x < 0)
+		a = (TWO_PI / 2) - a;
+	if (y < 0)
+		a = TWO_PI - a;
+	return wrap_angle(a);
+}
+
+/* a1 - a2, wrapped into (-pi, pi] (mathutils::diffAngles). */
+int diff_angle(int a1, int a2)
+{
+	int d = wrap_angle(a1) - wrap_angle(a2);
+	if (d >= TWO_PI / 2)
+		d -= TWO_PI;
+	else if (d <= -TWO_PI / 2)
+		d += TWO_PI;
+	return d;
+}
