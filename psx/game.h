@@ -1,0 +1,215 @@
+/*
+ * OpenGW for PlayStation: shared declarations.
+ * Licence: GPL-3.0, same as OpenGW.
+ */
+#pragma once
+
+#include <stdint.h>
+#include <psxgpu.h>
+#include <psxgte.h>
+#include <psxpad.h>
+
+/* ------------------------------------------------------------------------ */
+/* Fixed point: 20.12 everywhere unless noted. World units are OpenGW's.    */
+
+#define FX      12
+#ifndef ONE
+#define ONE     (1 << FX)   /* psxgte.h also defines this as 4096 */
+#endif
+#define F(v)    ((int)((v) * ONE))  /* constants only */
+#define TWO_PI  25736               /* 2*pi in 20.12 */
+#define HALF_PI 6434
+
+static inline int iabs(int v) { return v < 0 ? -v : v; }
+static inline int imin(int a, int b) { return a < b ? a : b; }
+static inline int imax(int a, int b) { return a > b ? a : b; }
+static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static inline int fmul(int a, int b) { return (a * b) >> FX; }  /* |a*b| < 2^31 */
+
+uint32_t rnd(void);                         /* 16 random bits */
+static inline int rnd_fixed(int range)      /* 0 <= result < range */
+{
+	if (range <= 0)
+		return 0;
+	uint32_t r = (rnd() << 16) | rnd();
+	return (int)(r % (uint32_t) range);
+}
+static inline int rnd_signed(int range) { return rnd_fixed(range * 2) - range; }
+
+int  fsin(int a);                           /* a in radians, 20.12 */
+int  fcos(int a);
+int  wrap_angle(int a);                     /* into [0, 2pi) */
+int  vec_unit(int dx, int dy, int *ux, int *uy);  /* returns length */
+int  vec_len_small(int x, int y);           /* exact for |v| < ~5 units */
+void clamp2d(int *x, int *y, int max);      /* for small vectors (speeds) */
+static inline void rotate2d(int *x, int *y, int c, int s)
+{
+	int nx = (*x * c - *y * s) >> FX;
+	int ny = (*x * s + *y * c) >> FX;
+	*x = nx;
+	*y = ny;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Arena                                                                    */
+
+#define ARENA_W   132
+#define ARENA_H   88
+#define ARENA_WF  (ARENA_W * ONE)
+#define ARENA_HF  (ARENA_H * ONE)
+
+/* Keep a circle of radius r inside the arena; returns which walls it hit
+ * (bit 0 = x, bit 1 = y). Mirrors grid::hitTest. */
+int arena_clamp(int *x, int *y, int r);
+
+/* ------------------------------------------------------------------------ */
+/* Graphics (gfx.c)                                                          */
+
+#define SCREEN_W    320
+#define SCREEN_H    240
+#define OT_LEN      8
+#define Z_HUD       0
+#define Z_SHIP      1
+#define Z_BULLETS   2
+#define Z_ENEMIES   3
+#define Z_PARTICLES 4
+#define Z_BORDER    5
+#define Z_GRID      (OT_LEN - 1)
+
+#define RGB(r, g, b) ((uint32_t)(r) | ((uint32_t)(g) << 8) | ((uint32_t)(b) << 16))
+uint32_t rgb_scale(uint32_t c, int k);      /* k: 0..256 */
+
+/* 4 pixels per world unit: the arena is 528x352 px and the camera scrolls. */
+#define PX_SHIFT   (FX - 2)
+#define ARENA_WPX  (ARENA_W << 2)
+#define ARENA_HPX  (ARENA_H << 2)
+extern int cam_x, cam_y;
+static inline int to_sx(int x) { return (x >> PX_SHIFT) - cam_x; }
+static inline int to_sy(int y) { return (y >> PX_SHIFT) - cam_y; }
+
+void  gfx_init(void);
+void  gfx_flip(void);
+void *gfx_prim(int z, int size);
+void  gfx_line(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
+void  gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
+void  gfx_text(int x, int y, const char *text);
+void  gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments);
+
+extern int gfx_lines;          /* line segments queued this frame */
+extern int gfx_prims_dropped;  /* primitives that didn't fit, ever */
+extern int t_cpu, t_gpu;       /* scanlines used last frame */
+extern int frames_dropped;
+#define LINES_PER_FRAME 263
+
+/* ------------------------------------------------------------------------ */
+/* Grid (grid.c)                                                             */
+
+extern int grid_passes;
+extern int grid_glow;
+void grid_init(void);
+void grid_push(int x, int y, int r, int s);           /* disc push */
+void grid_ring(int x, int y, int r, int w, int s);    /* ring push */
+void grid_update(void);
+void grid_draw(void);
+
+/* ------------------------------------------------------------------------ */
+/* Particles (particles.c)                                                   */
+
+extern int particles_alive;
+void particles_clear(void);
+/* (dx, dy): unit direction; (0, 0) = all directions. spread: sideways
+ * jitter (ONE = up to 45 degrees). */
+void emit(int x, int y, int dx, int dy, int spread, int speed_min, int speed_rnd,
+          int count, int life, uint32_t rgb);
+void particles_update(void);
+void particles_draw(void);
+
+/* ------------------------------------------------------------------------ */
+/* Input                                                                     */
+
+typedef struct {
+	int mx, my;         /* move, length <= 1 */
+	int fx, fy;         /* fire direction, length <= 1 */
+	int move_full;      /* stick pushed past 60% (or digital) */
+	uint16_t pressed;   /* went down this frame */
+	uint16_t held;
+} Input;
+
+void input_init(void);
+void input_read(Input *in);
+
+/* ------------------------------------------------------------------------ */
+/* Player (player.c)                                                         */
+
+enum { ST_INACTIVE, ST_SPAWNING, ST_RUNNING, ST_DESTROYED, ST_INDICATING };
+
+typedef struct {
+	int state, timer;
+	int x, y;
+	int hx, hy;             /* heading, unit vector */
+	int vx, vy;             /* this frame's movement, for bullet inheritance */
+	int shield;             /* frames of shield left */
+	int fire_timer, bomb_timer;
+	int lives, bombs;
+	int score, multiplier, kills;
+	int life_counter, bomb_counter;
+	int respawn_timer;
+	int invincible;         /* debug */
+} Player;
+
+extern Player player;
+
+#define MAX_BULLETS 96
+typedef struct {
+	int x, y, vx, vy;
+	int alive;
+} Bullet;
+extern Bullet bullets[MAX_BULLETS];
+extern int bullets_alive;
+
+void player_new_game(void);
+void player_update(const Input *in);
+void player_draw(void);
+void player_kill(void);
+void player_add_kill(int points);
+int  player_shielded(void);
+int  bomb_active(void);
+
+/* ------------------------------------------------------------------------ */
+/* Enemies (enemies.c)                                                       */
+
+enum {
+	EN_WANDERER, EN_GRUNT, EN_SPINNER, EN_TINYSPINNER, EN_WEAVER, EN_MAYFLY,
+	EN_NUM_TYPES
+};
+
+enum { KILL_MISSILE, KILL_OTHER };
+
+void enemies_clear(void);
+void enemies_update(void);
+void enemies_draw(void);
+int  enemies_count(int type);       /* not inactive */
+int  enemies_active_total(void);
+int  enemy_spawn(int type, int x, int y, int wave);   /* returns index or -1 */
+int  enemy_radius(int type);
+int  enemies_wave_alive(int wave);
+void enemies_bullets_collide(void);
+void enemies_player_collide(void);
+void enemies_bomb(int x, int y, int r_inner, int r_outer);
+void enemies_destroy_all(int except);
+
+/* ------------------------------------------------------------------------ */
+/* Spawner (spawner.c)                                                       */
+
+void spawner_init(void);
+void spawner_update(void);
+int  spawner_index(void);
+void spawner_debug_advance(int steps);
+
+/* ------------------------------------------------------------------------ */
+/* Game (main.c)                                                             */
+
+enum { GAME_PLAYING, GAME_PAUSED, GAME_OVER };
+extern int game_mode;
+extern uint32_t frame_count;
+void game_over(void);

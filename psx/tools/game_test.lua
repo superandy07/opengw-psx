@@ -1,0 +1,122 @@
+-- PCSX-Redux script: plays OpenGW for PS1 with scripted digital-pad input,
+-- logs performance from the game's perf_stats block, saves screenshots and
+-- quits.
+--
+--   OPENGW_STATS_ADDR=0x$(mipsel-none-elf-nm build/opengw.elf | awk '/ perf_stats$/{print $1}') \
+--   OPENGW_SHOTS=shots pcsx-redux -no-ui -run -fastboot -interpreter -softgpu \
+--     -gpudrawtiming -bios openbios.bin -loadexe build/opengw.exe \
+--     -dofile tools/game_test.lua
+--
+-- Phase 1 (frames 0-1500): normal play, wandering and firing in turn.
+-- Phase 2 (1500-4500): stress test. Invincible, spawn index raised to 20+,
+-- so the screen fills with waves.
+
+local ffi = require('ffi')
+local outdir = os.getenv('OPENGW_SHOTS') or 'shots'
+local stats_addr = tonumber(os.getenv('OPENGW_STATS_ADDR') or '0')
+
+local B = {
+    SELECT = 0, START = 3, UP = 4, RIGHT = 5, DOWN = 6, LEFT = 7,
+    L2 = 8, R2 = 9, L1 = 10, R1 = 11, TRIANGLE = 12, CIRCLE = 13, CROSS = 14, SQUARE = 15,
+}
+local pad = PCSX.SIO0.slots[1].pads[1]
+
+local FIELDS = { 'magic', 'frame', 'cpu', 'gpu', 'update', 'grid', 'draw', 'enemies',
+                 'particles', 'lines', 'index', 'dropped', 'score', 'lives', 'player_state', 'mode' }
+
+local function stats()
+    if stats_addr == 0 then return nil end
+    local mem = ffi.cast('int32_t*', PCSX.getMemPtr() + bit.band(stats_addr, 0x1fffff))
+    local s = {}
+    for i, name in ipairs(FIELDS) do s[name] = mem[i - 1] end
+    if s.magic ~= 0x4f47574f then return nil end
+    return s
+end
+
+local MOVES = {
+    { 'UP' }, { 'UP', 'RIGHT' }, { 'RIGHT' }, { 'DOWN', 'RIGHT' },
+    { 'DOWN' }, { 'DOWN', 'LEFT' }, { 'LEFT' }, { 'UP', 'LEFT' },
+}
+local AIMS = {
+    { 'TRIANGLE' }, { 'TRIANGLE', 'CIRCLE' }, { 'CIRCLE' }, { 'CROSS', 'CIRCLE' },
+    { 'CROSS' }, { 'CROSS', 'SQUARE' }, { 'SQUARE' }, { 'TRIANGLE', 'SQUARE' },
+}
+
+local shots = {
+    [300] = '01_early', [700] = '02_play', [905] = '03_bomb', [1200] = '04_play_late',
+    [1800] = '05_stress', [2400] = '06_stress', [3000] = '07_stress',
+    [3600] = '08_stress', [4200] = '09_stress',
+}
+local QUIT = 4500
+
+local frame = 0
+local press = {}       -- buttons to press briefly: list of names
+local press_left = 0
+local peak = { cpu = 0, enemies = 0 }
+
+local function pct(lines) return math.floor(lines * 100 / 263) end
+
+local function save(name)
+    local ss = PCSX.GPU.takeScreenShot()
+    local f = Support.File.open(outdir .. '/' .. name .. '.raw', 'TRUNCATE')
+    f:writeMoveSlice(ss.data)
+    f:close()
+    local meta = io.open(outdir .. '/' .. name .. '.txt', 'w')
+    meta:write(string.format('%d %d %d\n', ss.width, ss.height, ss.bpp == 0 and 16 or 24))
+    meta:close()
+end
+
+listener = PCSX.Events.createEventListener('GPU::Vsync', function()
+    frame = frame + 1
+    local s = stats()
+
+    for _, b in pairs(B) do pad.clearOverride(b) end
+    local held = {}
+
+    -- Movement and aim change on different periods so the paths vary.
+    -- No other buttons around the debug presses, so each press is a clean edge.
+    if frame > 60 and not (frame >= 1490 and frame < 1580) then
+        for _, b in ipairs(MOVES[(math.floor(frame / 90) % 8) + 1]) do held[#held + 1] = b end
+        for _, b in ipairs(AIMS[(math.floor(frame / 37) % 8) + 1]) do held[#held + 1] = b end
+    end
+
+    if frame == 100 then press = { 'SELECT' } end                       -- perf readout
+    if frame == 900 or (frame > 1500 and frame % 600 == 0) then press = { 'R1' } end
+
+    if s and s.mode == 2 and frame % 120 == 0 then press = { 'START' } end  -- game over: restart
+
+    if frame == 1500 then press = { 'L2', 'R2' } end                     -- invincible
+    for _, f in ipairs({ 1512, 1524, 1536, 1548, 1560 }) do
+        if frame == f then press = { 'L2', 'TRIANGLE' } end              -- index +4
+    end
+
+    -- Hold presses for 5 frames: the game can drop frames, and must see the
+    -- button down for at least one of its own frames.
+    if #press > 0 then
+        if press_left == 0 then press_left = 5 end
+        held = {}
+        for _, b in ipairs(press) do held[#held + 1] = b end
+        press_left = press_left - 1
+        if press_left == 0 then press = {} end
+    end
+    for _, b in ipairs(held) do pad.setOverride(B[b]) end
+
+    if s then
+        if frame > 1500 then
+            peak.cpu = math.max(peak.cpu, s.cpu)
+            peak.enemies = math.max(peak.enemies, s.enemies)
+        end
+        if frame % 60 == 0 then
+            print(string.format(
+                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d',
+                frame, pct(s.cpu), pct(s.gpu), pct(s.update), pct(s.grid),
+                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode))
+        end
+    end
+
+    if shots[frame] then save(shots[frame]) end
+    if frame >= QUIT then
+        print(string.format('peak (stress phase): cpu=%d%% enemies=%d', pct(peak.cpu), peak.enemies))
+        PCSX.quit(0)
+    end
+end)

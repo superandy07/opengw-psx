@@ -1,0 +1,306 @@
+/*
+ * The warping grid: OpenGW's spring mesh (grid.cpp), reduced to the 34x23
+ * points the PC version draws, in fixed point.
+ * Licence: GPL-3.0, same as OpenGW.
+ */
+#include "game.h"
+
+#define GSTEP     4                        /* PC grid draws every 4th line */
+#define GW        (ARENA_W / GSTEP + 1)    /* 34 */
+#define GH        (ARENA_H / GSTEP + 1)    /* 23 */
+
+/* One pass on this grid moves a ripple 4 units, as the PC's 4 passes do on
+ * its 1-unit grid. */
+int grid_passes = 1;
+int grid_glow   = 1;
+
+typedef struct {
+	int x, y;
+	int vx, vy;   /* velocity pre-multiplied by dt (see grid_step) */
+} GridPoint;
+
+static GridPoint grid[GH][GW];
+
+/* Projected grid, packed the way the GPU wants it: xy = (y << 16) | x,
+ * rgb = 0x00BBGGRR. Filled by grid_project(), read by grid_draw(). */
+static uint32_t gxy[GH][GW];
+static uint32_t grgb[GH][GW];
+
+/* PC constants: q = 12, damping = 1.5, dt = 0.3
+ *   vel += (avg - pos) * q * dt   -> * 3.6
+ *   vel *= exp(-dt * damping)     -> * 0.6376
+ *   pos += vel * dt               -> * 0.3
+ *
+ * Storing w = vel * dt instead of vel folds the last multiply away:
+ *   w   += (avg - pos) * 1.08
+ *   w   *= 0.6376
+ *   pos += w
+ * The R3000's multiply is slow (and GCC expands constant multiplies into long
+ * shift/add chains), so both factors are approximated with three shifts:
+ *   1.08   ~ 1 + 1/16 + 1/64     = 1.0781
+ *   0.6376 ~ 1/2 + 1/8 + 1/64    = 0.6406 */
+#define DT         1229    /* 0.3 in 20.12, used to scale attractor pushes */
+
+static inline int spring(int d) { return d + (d >> 4) + (d >> 6); }
+static inline int damp(int v)   { return (v >> 1) + (v >> 3) + (v >> 6); }
+
+static void energy_init(void);
+
+void grid_init(void)
+{
+	energy_init();
+	for (int y = 0; y < GH; y++)
+		for (int x = 0; x < GW; x++) {
+			GridPoint *p = &grid[y][x];
+			p->x  = x * GSTEP * ONE;
+			p->y  = y * GSTEP * ONE;
+			p->vx = p->vy = 0;
+		}
+}
+
+__attribute__((noinline)) static void grid_step(void)
+{
+	for (int pass = 0; pass < grid_passes; pass++) {
+		for (int y = 1; y < GH - 1; y++) {
+			GridPoint *p = &grid[y][0];
+			for (int x = 1; x < GW - 1; x++) {
+				p++;
+				const GridPoint *l = p - 1, *r = p + 1;
+				const GridPoint *u = p - GW, *d = p + GW;
+
+				int ax = (l->x + r->x + u->x + d->x) >> 2;
+				int ay = (l->y + r->y + u->y + d->y) >> 2;
+
+				int vx = damp(p->vx + spring(ax - p->x));
+				int vy = damp(p->vy + spring(ay - p->y));
+				p->vx = vx;
+				p->vy = vy;
+
+				p->x = clampi(p->x + vx, 0, ARENA_WF);
+				p->y = clampi(p->y + vy, 0, ARENA_HF);
+			}
+		}
+	}
+}
+
+/* Attractors: the PC version (attractor.cpp) collects one-frame pushes from
+ * the ship, bullets and bombs, then applies them to every grid point. Here
+ * each push only visits the points in its bounding box, and the force is a
+ * simple linear falloff from the centre. A ring attractor pushes only points
+ * near its radius, which makes the bomb shockwave. */
+typedef struct {
+	int x, y;   /* centre, 20.12 */
+	int r;      /* radius, 20.12 */
+	int w;      /* ring half-width, 20.12; 0 = disc */
+	int s;      /* strength: velocity added at the peak, 20.12 */
+} Attractor;
+
+#define MAX_ATTRACTORS 128
+static Attractor attractors[MAX_ATTRACTORS];
+static int       n_attractors;
+
+static void add_attractor(int x, int y, int r, int w, int s)
+{
+	if (n_attractors < MAX_ATTRACTORS) {
+		Attractor *a = &attractors[n_attractors++];
+		a->x = x; a->y = y; a->r = r; a->w = w; a->s = s;
+	}
+}
+
+/* Disc push without a square root or division per point. The force is
+ * d * C * (r^2 - d^2): zero at the centre and the edge, peaking at s when
+ * d = r / sqrt(3). C depends only on (s, r), and almost every push in a
+ * frame is a bullet with the same (s, r), so it is cached. */
+static int disc_constant(int s, int r6)
+{
+	static int last_s = -1, last_r6 = -1, last_c;
+	if (s != last_s || r6 != last_r6) {
+		/* C = 2.6 (peak) * 0.3 (dt) * s * 64 / r6^3, in 8.24 */
+		/* Three 32-bit divides: libgcc's 64-bit divide uses MIPS32 clz, which
+		 * the R3000 doesn't have. */
+		unsigned q = 0;
+		if (r6 > 0) {
+			q = ((unsigned) s * 3195u << 4) / (unsigned) r6;
+			q = (q << 7) / (unsigned) r6;
+			q = (q << 7) / (unsigned) r6;
+		}
+		last_c  = (int) q;
+		last_s  = s;
+		last_r6 = r6;
+	}
+	return last_c;
+}
+
+static void apply_disc(const Attractor *a, int x0, int x1, int y0, int y1)
+{
+	int r6 = a->r >> 6;
+	int r2 = r6 * r6;
+	int c  = disc_constant(a->s, r6);
+
+	for (int y = y0; y <= y1; y++) {
+		GridPoint *p = &grid[y][x0];
+		for (int x = x0; x <= x1; x++, p++) {
+			int dx = (p->x - a->x) >> 6;
+			int dy = (p->y - a->y) >> 6;
+			int w = r2 - (dx * dx + dy * dy);
+			if (w <= 0)
+				continue;
+			int f = (int) (((int64_t) w * c) >> 24);
+			p->vx += (dx * f) >> 6;
+			p->vy += (dy * f) >> 6;
+		}
+	}
+}
+
+/* Ring push (bomb shockwave, player spawn): needs the distance itself. */
+static void apply_ring(const Attractor *a, int x0, int x1, int y0, int y1)
+{
+	int r6 = a->r >> 6;
+	int w6 = a->w >> 6;
+	int reach6 = (a->r + a->w) >> 6;
+	int reach2 = reach6 * reach6;
+
+	for (int y = y0; y <= y1; y++) {
+		GridPoint *p = &grid[y][x0];
+		for (int x = x0; x <= x1; x++, p++) {
+			int dx = (p->x - a->x) >> 6;
+			int dy = (p->y - a->y) >> 6;
+			int d2 = dx * dx + dy * dy;
+			if (d2 >= reach2 || d2 == 0)
+				continue;
+			int d = SquareRoot0(d2);
+			int off = iabs(d - r6);
+			if (d == 0 || off >= w6)
+				continue;
+			int f = a->s * (w6 - off) / w6;
+			f = (f * DT) >> FX;   /* velocities are stored times dt */
+			p->vx += f * dx / d;
+			p->vy += f * dy / d;
+		}
+	}
+}
+
+__attribute__((noinline)) static void grid_apply_attractors(void)
+{
+	const int cell = GSTEP * ONE;
+	for (int i = 0; i < n_attractors; i++) {
+		const Attractor *a = &attractors[i];
+		int reach = a->r + a->w;
+		int x0 = imax(1,      (a->x - reach) / cell);
+		int x1 = imin(GW - 2, (a->x + reach) / cell + 1);
+		int y0 = imax(1,      (a->y - reach) / cell);
+		int y1 = imin(GH - 2, (a->y + reach) / cell + 1);
+		if (a->w)
+			apply_ring(a, x0, x1, y0, y1);
+		else
+			apply_disc(a, x0, x1, y0, y1);
+	}
+	n_attractors = 0;
+}
+
+/* Grid points that can be on screen, with one cell of slack for warping. */
+#define GRID_CELL_PX (GSTEP << 2)
+static int vis_x0, vis_x1, vis_y0, vis_y1;
+
+static void grid_visible(void)
+{
+	vis_x0 = imax(0,      cam_x / GRID_CELL_PX - 1);
+	vis_x1 = imin(GW - 1, (cam_x + SCREEN_W) / GRID_CELL_PX + 2);
+	vis_y0 = imax(0,      cam_y / GRID_CELL_PX - 1);
+	vis_y1 = imin(GH - 1, (cam_y + SCREEN_H) / GRID_CELL_PX + 2);
+}
+
+/* Grid colour by "energy" (movement + displacement), 0..180. */
+#define ENERGY_MAX 180
+static uint32_t energy_rgb[ENERGY_MAX + 1];
+
+static void energy_init(void)
+{
+	for (int e = 0; e <= ENERGY_MAX; e++) {
+		uint32_t r = 6 + (e >> 1), g = 14 + ((e * 3) >> 2), b = 48 + e;
+		energy_rgb[e] = (b << 16) | (g << 8) | r;
+	}
+}
+
+__attribute__((noinline)) static void grid_project(void)
+{
+	grid_visible();
+	for (int y = vis_y0; y <= vis_y1; y++) {
+		const GridPoint *p = &grid[y][vis_x0];
+		int rest_x = vis_x0 * GSTEP * ONE;
+		int rest_y = y * GSTEP * ONE;
+		uint32_t *xy = &gxy[y][vis_x0], *rgb = &grgb[y][vis_x0];
+		for (int x = vis_x0; x <= vis_x1; x++, p++, rest_x += GSTEP * ONE) {
+			int sx = (p->x >> PX_SHIFT) - cam_x;
+			int sy = (p->y >> PX_SHIFT) - cam_y;
+			*xy++ = ((uint32_t) sy << 16) | (sx & 0xffff);
+
+			int e = ((iabs(p->vx) + iabs(p->vy)) >> 6)
+			      + ((iabs(p->x - rest_x) + iabs(p->y - rest_y)) >> 8);
+			*rgb++ = energy_rgb[imin(e, ENERGY_MAX)];
+		}
+	}
+}
+
+
+
+/* Each grid row and column is sent as one gouraud polyline (GPU command
+ * 0x58, +2 for semi-transparent): one colour/xy word pair per point and a
+ * terminator, instead of a separate primitive per segment. */
+#define POLYLINE_G      0x5a000000   /* gouraud polyline, semi-transparent */
+#define POLYLINE_END    0x55555555
+
+static void grid_polyline(const uint32_t *xy, const uint32_t *rgb, int stride,
+                          int count, uint32_t xy_offset, int glow)
+{
+	if (count < 2)
+		return;
+	uint32_t *pkt = (uint32_t *) gfx_prim(Z_GRID, (count * 2 + 2) * 4);
+	if (!pkt)
+		return;
+	setlen(pkt, count * 2 + 1);
+
+	uint32_t *w = pkt + 1;
+	for (int i = 0; i < count; i++, xy += stride, rgb += stride) {
+		uint32_t c = glow ? ((*rgb >> 1) & 0x7f7f7f) : *rgb;
+		*w++ = c;
+		*w++ = *xy + xy_offset;
+	}
+	pkt[1] |= POLYLINE_G;
+	*w = POLYLINE_END;
+	gfx_lines += count - 1;
+}
+
+void grid_draw(void)
+{
+	/* Only send the part of each row/column that can be on screen, with one
+	 * cell of slack either side for warping. */
+	/* Same range grid_project filled in. */
+	int x0 = vis_x0, x1 = vis_x1, y0 = vis_y0, y1 = vis_y1;
+
+	/* The glow copy is offset by one pixel: down for rows, right for
+	 * columns. Points are never far enough off screen for the add to carry
+	 * between the packed x and y halves in a way that matters. */
+	for (int y = y0; y <= y1; y++) {
+		grid_polyline(&gxy[y][x0], &grgb[y][x0], 1, x1 - x0 + 1, 0, 0);
+		if (grid_glow)
+			grid_polyline(&gxy[y][x0], &grgb[y][x0], 1, x1 - x0 + 1, 0x10000, 1);
+	}
+	for (int x = x0; x <= x1; x++) {
+		grid_polyline(&gxy[y0][x], &grgb[y0][x], GW, y1 - y0 + 1, 0, 0);
+		if (grid_glow)
+			grid_polyline(&gxy[y0][x], &grgb[y0][x], GW, y1 - y0 + 1, 1, 1);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+
+void grid_push(int x, int y, int r, int s) { add_attractor(x, y, r, 0, s); }
+void grid_ring(int x, int y, int r, int w, int s) { add_attractor(x, y, r, w, s); }
+
+void grid_update(void)
+{
+	grid_apply_attractors();
+	grid_step();
+	grid_project();
+}
