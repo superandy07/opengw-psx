@@ -13,7 +13,7 @@
 /* PS1 limit, not in the PC game: the spawner holds back while this many
  * enemies are alive, which keeps big waves near a steady 60fps. Black hole
  * protons don't count against it and can still burst out past it. */
-#define ENEMY_CAP       100
+#define ENEMY_CAP       75
 
 /* PC enemy counts used to size waves (enemies.hpp). The PS1 pools are
  * smaller, so big waves are cut short when a pool runs out, as on the PC. */

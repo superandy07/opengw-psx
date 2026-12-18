@@ -129,20 +129,21 @@ Percentages are of one 60Hz frame; over 100% means the game slows down.
 |---|---|---|
 | Normal play, 0–20 enemies | 43–72% | 60, no dropped frames |
 | Normal play plus a snake, black hole and repulsor | 55–79% | 60 (1 dropped frame in 1,500) |
-| Stress, 50–100 enemies (enemy cap on) | ~100–115% on average (peak 179%) | ~50–60 |
+| Stress, up to 75 enemies (enemy cap on) | ~100–105% on average (peak 214%, during bombs) | ~55–60 |
 
 The stress phase forces the spawn index to 20+ with an invincible ship.
-The spawner now holds back while 100 enemies are alive (`ENEMY_CAP` in
+The spawner now holds back while 75 enemies are alive (`ENEMY_CAP` in
 spawner.c; a PS1 limit the PC game doesn't have). Rush waves drop whatever
 doesn't fit; corner swarms wait for room. Protons from a black hole burst
-can still go past the cap. Before the cap, crowds reached 150–250 enemies
+can still go past the cap. With the cap at 100 the stress phase averaged ~107%. Before the cap, crowds reached 150–250 enemies
 at ~135–145% of a frame (peak 279%). Before load shedding (below), the
 whole stress phase averaged about 145%.
 
-Rough budget: the grid costs about 25% of a frame, the HUD, ship and
-particles about 20%, and each enemy about 0.5%. Bombs, explosions and a
-screen full of bullets push a 100-enemy crowd just past a frame, so the cap
-may need to come down to about 75 for a locked 60fps.
+Rough budget: the grid costs about 25% of a frame, the HUD, ship, bullets
+and particles about 20%, and each enemy about 0.5%. Going from a cap of 100
+to 75 saved only a few percent: past that, it's the fixed costs (the grid
+spring simulation above all) and bomb and explosion spikes that run over.
+Real hardware will be slower than these emulator figures.
 
 What made it fast enough:
 
