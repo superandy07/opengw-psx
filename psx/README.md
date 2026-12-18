@@ -129,16 +129,20 @@ Percentages are of one 60Hz frame; over 100% means the game slows down.
 |---|---|---|
 | Normal play, 0–20 enemies | 43–72% | 60, no dropped frames |
 | Normal play plus a snake, black hole and repulsor | 55–79% | 60 (1 dropped frame in 1,500) |
-| Stress, 50–150 enemies | ~115–125% on average | ~50 |
-| Stress, 150–250 enemies (with snakes and black holes), bombs and explosions | ~135–145% on average (peak 279%) | ~40–45 |
+| Stress, 50–100 enemies (enemy cap on) | ~100–115% on average (peak 179%) | ~50–60 |
 
-The stress figures are averages over each crowd size, with load shedding on
-(below). Before shedding they were about 145% across the whole stress phase.
+The stress phase forces the spawn index to 20+ with an invincible ship.
+The spawner now holds back while 100 enemies are alive (`ENEMY_CAP` in
+spawner.c; a PS1 limit the PC game doesn't have). Rush waves drop whatever
+doesn't fit; corner swarms wait for room. Protons from a black hole burst
+can still go past the cap. Before the cap, crowds reached 150–250 enemies
+at ~135–145% of a frame (peak 279%). Before load shedding (below), the
+whole stress phase averaged about 145%.
 
 Rough budget: the grid costs about 25% of a frame, the HUD, ship and
-particles about 20%, and each enemy about 0.5%. That leaves room for roughly
-80–100 enemies at a steady 60fps, fewer during a bomb. Bigger crowds still
-slow the game down.
+particles about 20%, and each enemy about 0.5%. Bombs, explosions and a
+screen full of bullets push a 100-enemy crowd just past a frame, so the cap
+may need to come down to about 75 for a locked 60fps.
 
 What made it fast enough:
 

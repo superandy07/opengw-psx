@@ -10,6 +10,11 @@
 #define MAX_SPAWN_INDEX 40
 #define MAX_WAVES       6
 
+/* PS1 limit, not in the PC game: the spawner holds back while this many
+ * enemies are alive, which keeps big waves near a steady 60fps. Black hole
+ * protons don't count against it and can still burst out past it. */
+#define ENEMY_CAP       100
+
 /* PC enemy counts used to size waves (enemies.hpp). The PS1 pools are
  * smaller, so big waves are cut short when a pool runs out, as on the PC. */
 #define PC_GRUNTS   200
@@ -25,6 +30,18 @@ enum { WAVE_UNUSED, WAVE_SWARM, WAVE_RUSH };
 typedef struct {
 	int kind, type, count, timer;
 } Wave;
+
+static int room;   /* enemies the spawner may still add this frame */
+
+static int spawn_capped(int type, int x, int y, int wave)
+{
+	if (room <= 0)
+		return -1;
+	int i = enemy_spawn(type, x, y, wave);
+	if (i >= 0)
+		room--;
+	return i;
+}
 
 static Wave waves[MAX_WAVES];
 static int  index16;          /* spawn index, 16.16 */
@@ -57,7 +74,7 @@ static void spawn_some(int type, int wanted)
 		return;
 	int x = F(15) + rnd_fixed(ARENA_WF - F(30));
 	int y = F(15) + rnd_fixed(ARENA_HF - F(30));
-	enemy_spawn(type, x, y, 0);
+	spawn_capped(type, x, y, 0);
 }
 
 static void new_wave(int kind, int type, int count)
@@ -115,16 +132,18 @@ static void run_waves(void)
 			/* All at once, 40 units from the player in random directions. */
 			if (player.state != ST_RUNNING)
 				return;
+			/* Whatever doesn't fit under the cap is dropped. */
 			while (w->count-- > 0) {
 				int a = rnd() & 4095;
 				int x = player.x + 40 * icos(a) + rnd_signed(F(2));
 				int y = player.y + 40 * isin(a) + rnd_signed(F(2));
-				enemy_spawn(w->type, x, y, id);
+				spawn_capped(w->type, x, y, id);
 			}
 		} else {
-			/* Four at a time from the corners, every 11 frames. */
+			/* Four at a time from the corners, every 11 frames. At the
+			 * cap the swarm waits for room. */
 			if (w->timer == 0) {
-				for (int n = 0; n < 4; n++) {
+				for (int n = 0; n < 4 && room > 0; n++) {
 					if (w->count-- > 0) {
 						int x, y;
 						switch (corner & 3) {
@@ -140,7 +159,7 @@ static void run_waves(void)
 							x = clampi(x, F(20), ARENA_WF - F(21));
 							y = clampi(y, F(20), ARENA_HF - F(21));
 						}
-						enemy_spawn(w->type, x, y, id);
+						spawn_capped(w->type, x, y, id);
 					}
 					corner++;
 				}
@@ -174,6 +193,8 @@ void spawner_update(void)
 		check_timer = 0;
 		return;
 	}
+
+	room = ENEMY_CAP - enemies_live_total();
 
 	int index = spawner_index();
 	if (++check_timer > 100 || index > 10) {

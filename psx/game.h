@@ -204,6 +204,7 @@ void enemies_update(void);
 void enemies_draw(void);
 int  enemies_count(int type);       /* not inactive */
 int  enemies_active_total(void);
+int  enemies_live_total(void);       /* spawning or running */
 int  enemy_spawn(int type, int x, int y, int wave);   /* returns index or -1 */
 int  enemy_radius(int type);
 int  enemies_wave_alive(int wave);

@@ -308,6 +308,15 @@ int enemies_active_total(void)
 	return n;
 }
 
+int enemies_live_total(void)
+{
+	int n = 0;
+	for (int i = 0; i < MAX_ENEMIES; i++)
+		if (enemies[i].state == ST_SPAWNING || enemies[i].state == ST_RUNNING)
+			n++;
+	return n;
+}
+
 int enemies_wave_alive(int wave)
 {
 	for (int i = 0; i < MAX_ENEMIES; i++) {
