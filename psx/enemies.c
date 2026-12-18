@@ -26,6 +26,7 @@ typedef struct {
 	int nverts, nedges;
 	const int16_t (*v)[2];
 	const uint8_t (*e)[2];
+	const uint8_t *strips;   /* the edges as polylines: count, indices, ..., 0 */
 } Model;
 
 #define V(x, y) { F(x), F(y) }
@@ -78,7 +79,20 @@ static const int16_t proton_v[][2]   = { V(1.2, 0), V(.849, .849), V(0, 1.2), V(
 static const uint8_t proton_e[][2]   = { {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7},
                                          {7, 0} };
 
-#define MODEL(n) { sizeof(n##_v) / sizeof(n##_v[0]), sizeof(n##_e) / sizeof(n##_e[0]), n##_v, n##_e }
+/* Polylines covering each model's edges once, so a model goes to the GPU as
+ * one or two packets instead of one per edge. */
+static const uint8_t grunt_s[]    = { 5, 0, 1, 2, 3, 0, 0 };
+static const uint8_t wanderer_s[] = { 13, 0, 1, 2, 0, 3, 4, 0, 5, 6, 0, 7, 8, 0, 0 };
+static const uint8_t weaver_s[]   = { 5, 0, 1, 2, 3, 0, 5, 4, 5, 6, 7, 4, 0 };
+static const uint8_t spinner_s[]  = { 8, 1, 0, 3, 2, 0, 4, 1, 2, 2, 3, 4, 0 };
+static const uint8_t mayfly_s[]   = { 2, 0, 3, 2, 1, 4, 2, 2, 5, 0 };
+static const uint8_t snake_s[]    = { 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 0 };
+static const uint8_t segment_s[]  = { 4, 0, 1, 2, 0, 0 };
+static const uint8_t repulsor_s[] = { 13, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0,
+                                      2, 0, 6, 2, 11, 5, 2, 8, 10, 2, 1, 3, 0 };
+static const uint8_t proton_s[]   = { 9, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0 };
+
+#define MODEL(n) { sizeof(n##_v) / sizeof(n##_v[0]), sizeof(n##_e) / sizeof(n##_e[0]), n##_v, n##_e, n##_s }
 static const Model m_grunt = MODEL(grunt), m_wanderer = MODEL(wanderer),
                    m_weaver = MODEL(weaver), m_spinner = MODEL(spinner),
                    m_mayfly = MODEL(mayfly), m_snake = MODEL(snake),
@@ -198,8 +212,8 @@ typedef struct {
 	int ttl;
 	uint32_t rgb;
 } Frag;
-static Frag frags[MAX_FRAGS];
-static int  frag_next;
+static Frag frags[MAX_FRAGS];   /* live ones packed at the front */
+static int  num_frags, frag_next;
 
 /* ------------------------------------------------------------------------ */
 /* Spatial buckets for collisions                                           */
@@ -213,11 +227,16 @@ static int16_t bucket_next[MAX_ENEMIES];   /* next enemy in the same cell */
 static inline int cell_x(int x) { return clampi(x >> CELL_SHIFT, 0, CELLS_X - 1); }
 static inline int cell_y(int y) { return clampi(y >> CELL_SHIFT, 0, CELLS_Y - 1); }
 
+/* The enemies in the cells, so separate() needn't scan every slot again. */
+static uint8_t bucketed[MAX_ENEMIES];
+static int     num_bucketed;
+
 static void buckets_build(void)
 {
 	int16_t *b = &bucket[0][0];
 	for (int i = 0; i < CELLS_X * CELLS_Y; i++)
 		b[i] = -1;
+	num_bucketed = 0;
 	for (int i = 0; i < MAX_ENEMIES; i++) {
 		Enemy *e = &enemies[i];
 		if (e->state != ST_RUNNING || e->type == EN_BLACKHOLE)
@@ -225,6 +244,7 @@ static void buckets_build(void)
 		int cx = cell_x(e->hx), cy = cell_y(e->hy);
 		bucket_next[i] = bucket[cy][cx];
 		bucket[cy][cx] = i;
+		bucketed[num_bucketed++] = i;
 	}
 }
 
@@ -266,8 +286,7 @@ void enemies_clear(void)
 	tail_init();
 	for (int i = 0; i < MAX_ENEMIES; i++)
 		enemies[i].state = ST_INACTIVE;
-	for (int i = 0; i < MAX_FRAGS; i++)
-		frags[i].ttl = 0;
+	num_frags = 0;
 }
 
 int enemies_count(int type)
@@ -463,8 +482,13 @@ static void explode_pose(const Pose *p, uint32_t rgb, int drift_x, int drift_y)
 	rgb = RGB(r, g, b);
 
 	for (int i = 0; i < m->nedges; i++) {
-		Frag *f = &frags[frag_next];
-		frag_next = (frag_next + 1) % MAX_FRAGS;
+		Frag *f;
+		if (num_frags < MAX_FRAGS) {
+			f = &frags[num_frags++];
+		} else {
+			f = &frags[frag_next];
+			frag_next = (frag_next + 1) % MAX_FRAGS;
+		}
 
 		int x0, y0, x1, y1;
 		pose_vertex(p, m->e[i][0], c, s, &x0, &y0);
@@ -503,15 +527,14 @@ static void explode(Enemy *e)
 
 static void frags_update(void)
 {
-	for (int i = 0; i < MAX_FRAGS; i++) {
+	for (int i = 0; i < num_frags; ) {
 		Frag *f = &frags[i];
-		if (f->ttl <= 0)
-			continue;
 		f->alpha = (f->alpha * 3686) >> FX;   /* 0.9 */
 		if (--f->ttl <= 0 || f->alpha < 40) {
-			f->ttl = 0;
+			*f = frags[--num_frags];          /* run the moved one next */
 			continue;
 		}
+		i++;
 		f->vx = (f->vx * 4035) >> FX;         /* 0.985 */
 		f->vy = (f->vy * 4035) >> FX;
 		f->x += f->vx;
@@ -525,10 +548,8 @@ static void frags_update(void)
 
 static void frags_draw(void)
 {
-	for (int i = 0; i < MAX_FRAGS; i++) {
+	for (int i = 0; i < num_frags; i++) {
 		const Frag *f = &frags[i];
-		if (f->ttl <= 0)
-			continue;
 		int k = imin(256, f->alpha >> 4);
 		gfx_line_world(Z_ENEMIES, f->x + f->hx, f->y + f->hy, f->x - f->hx, f->y - f->hy,
 		               rgb_scale(f->rgb, k));
@@ -1029,11 +1050,12 @@ static void run_proton(Enemy *e)
 	clamp2d(&e->vx, &e->vy, fmul(F(.6), e->aggr));
 }
 
+static int aggr_step;   /* frame_count % 5 != 0, worked out once a frame */
+
 /* entity::run: movement, arena bounds, drift decay. */
 static void entity_run(Enemy *e)
 {
-	if (frame_count % 5)
-		e->aggr++;                                /* ~ +.0002 a frame */
+	e->aggr += aggr_step;                                /* ~ +.0002 a frame */
 
 	e->x += e->vx + e->dx;
 	e->y += e->vy + e->dy;
@@ -1106,6 +1128,8 @@ static void enemy_run(Enemy *e)
 static int16_t sep_x[MAX_ENEMIES], sep_y[MAX_ENEMIES], sep_r[MAX_ENEMIES];
 static int     sep_px[MAX_ENEMIES], sep_py[MAX_ENEMIES];
 
+static int sep_shift = 8;   /* 7 doubles the push, for every other frame */
+
 static inline void sep_pair(int i, int j)
 {
 	int dx = sep_x[i] - sep_x[j], dy = sep_y[i] - sep_y[j];
@@ -1121,26 +1145,27 @@ static inline void sep_pair(int i, int j)
 	if (len == 0)
 		return;
 	int k = (F(.02) << 8) / len;   /* push = dx * .02 / len, in 20.12 */
-	int px = (dx * k) >> 8, py = (dy * k) >> 8;
+	int px = (dx * k) >> sep_shift, py = (dy * k) >> sep_shift;
 	sep_px[i] += px; sep_py[i] += py;
 	sep_px[j] -= px; sep_py[j] -= py;
 }
 
 static void separate(void)
 {
-	int any = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	if (!num_bucketed)
+		return;
+	/* While frames run long, push apart every other frame, twice as hard. */
+	sep_shift = shed_load ? 7 : 8;
+	if (shed_load && (frame_count & 1))
+		return;
+	for (int k = 0; k < num_bucketed; k++) {
+		int i = bucketed[k];
 		const Enemy *e = &enemies[i];
-		if (e->state != ST_RUNNING)
-			continue;
 		sep_x[i] = e->hx >> 6;
 		sep_y[i] = e->hy >> 6;
 		sep_r[i] = types[e->type].radius >> 6;
 		sep_px[i] = sep_py[i] = 0;
-		any = 1;
 	}
-	if (!any)
-		return;
 
 	/* Pairs within a cell, then with the four neighbours ahead of it. */
 	static const int8_t nb[4][2] = { {1, 0}, {-1, 1}, {0, 1}, {1, 1} };
@@ -1165,12 +1190,10 @@ static void separate(void)
 			}
 		}
 
-	for (int i = 0; i < MAX_ENEMIES; i++) {
-		Enemy *e = &enemies[i];
-		if (e->state != ST_RUNNING)
-			continue;
-		e->x += sep_px[i];
-		e->y += sep_py[i];
+	for (int k = 0; k < num_bucketed; k++) {
+		int i = bucketed[k];
+		enemies[i].x += sep_px[i];
+		enemies[i].y += sep_py[i];
 	}
 }
 
@@ -1320,6 +1343,7 @@ void enemies_steer_bullet(Bullet *b)
 
 void enemies_update(void)
 {
+	aggr_step = (frame_count % 5) != 0;
 	num_live_bullets = 0;
 	if (enemies_count(EN_WEAVER))
 		for (int i = 0; i < MAX_BULLETS; i++)
@@ -1386,16 +1410,14 @@ static void draw_pose(const Pose *p, uint32_t rgb)
 		t = m10; m10 = m11; m11 = t;
 	}
 	int ox = to_sx(p->x), oy = to_sy(p->y);
-	int sx[14], sy[14];
+	uint32_t xy[14];
 	for (int i = 0; i < m->nverts; i++) {
 		int lx = m->v[i][0], ly = m->v[i][1];
-		sx[i] = ox + ((lx * m00 + ly * m01) >> (FX + PX_SHIFT));
-		sy[i] = oy + ((lx * m10 + ly * m11) >> (FX + PX_SHIFT));
+		int sx = ox + ((lx * m00 + ly * m01) >> (FX + PX_SHIFT));
+		int sy = oy + ((lx * m10 + ly * m11) >> (FX + PX_SHIFT));
+		xy[i] = ((uint32_t) sy << 16) | (sx & 0xffff);
 	}
-	for (int i = 0; i < m->nedges; i++) {
-		int a = m->e[i][0], b = m->e[i][1];
-		gfx_line(Z_ENEMIES, sx[a], sy[a], sx[b], sy[b], rgb);
-	}
+	gfx_strips(Z_ENEMIES, xy, m->strips, rgb);
 }
 
 static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)

@@ -103,6 +103,7 @@ void  gfx_line(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
 void  gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
 void  gfx_text(int x, int y, const char *text);
 void  gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments);
+void  gfx_strips(int z, const uint32_t *xy, const uint8_t *strips, uint32_t rgb);
 
 extern int gfx_lines;          /* line segments queued this frame */
 extern int gfx_prims_dropped;  /* primitives that didn't fit, ever */
@@ -115,6 +116,7 @@ extern int frames_dropped;
 
 extern int grid_passes;
 extern int grid_glow;
+extern int shed_load;
 void grid_init(void);
 void grid_push(int x, int y, int r, int s);           /* disc push */
 void grid_ring(int x, int y, int r, int w, int s);    /* ring push */

@@ -117,7 +117,8 @@ OPENGW_SHOTS=shots pcsx-redux -no-ui -run -fastboot -interpreter -softgpu -gpudr
 python3 tools/raw2png.py shots
 ```
 
-Add `-callgrind profile.out` to profile the CPU, then summarise it with
+Add `-callgrind profile.out` to profile the CPU (or set `OPENGW_PROF=profile.out`
+to profile only the stress phase), then summarise it with
 `python3 tools/profile_summary.py build/opengw.elf profile.out`.
 
 ## Performance (PCSX-Redux, NTSC, glow on, 1 grid pass)
@@ -126,15 +127,18 @@ Percentages are of one 60Hz frame; over 100% means the game slows down.
 
 | Scene | Frame time | FPS |
 |---|---|---|
-| Normal play, 0–20 enemies | 52–63% | 60, no dropped frames |
+| Normal play, 0–20 enemies | 43–72% | 60, no dropped frames |
 | Normal play plus a snake, black hole and repulsor | 55–79% | 60 (1 dropped frame in 1,500) |
-| Stress, ~100 enemies | ~110–130% | ~45–55 |
-| Stress, 120–150 enemies (with snakes and black holes), bombs and explosions | ~140–175% (peak 253%) | ~35–45 |
+| Stress, 50–150 enemies | ~115–125% on average | ~50 |
+| Stress, 150–250 enemies (with snakes and black holes), bombs and explosions | ~135–145% on average (peak 279%) | ~40–45 |
+
+The stress figures are averages over each crowd size, with load shedding on
+(below). Before shedding they were about 145% across the whole stress phase.
 
 Rough budget: the grid costs about 25% of a frame, the HUD, ship and
-particles about 25%, and each enemy about 0.6%. That leaves room for roughly
-60 enemies at a steady 60fps, fewer during a bomb. The original's crowded late
-waves will slow the game down unless enemy and grid costs come down further.
+particles about 20%, and each enemy about 0.5%. That leaves room for roughly
+80–100 enemies at a steady 60fps, fewer during a bomb. Bigger crowds still
+slow the game down.
 
 What made it fast enough:
 
@@ -154,6 +158,16 @@ What made it fast enough:
    halved the enemy update time in crowds.
 6. **Enemy models use one transform per enemy,** not a scale and rotation per
    vertex.
+7. **Enemy models are drawn as polyline strips,** one GPU packet per
+   unbroken run of edges instead of one line packet per edge.
+8. **Particles and explosion fragments are kept packed,** so their loops
+   only visit live ones instead of every pool slot. Separation reuses the
+   list of enemies built for the bucket grid.
+9. **Load shedding.** When the last frame ran long, the grid glow pass is
+   skipped, explosions emit half as many particles, and enemies are pushed
+   apart every other frame, twice as hard. Full quality comes back after
+   a second with time to spare. The perf readout shows the glow as SHED
+   while this is on.
 
 ## How to read the numbers
 

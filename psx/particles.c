@@ -14,22 +14,30 @@ typedef struct {
 	uint32_t rgb;
 } Particle;
 
+/* Live particles are kept packed at the front, so the loops never walk
+ * empty slots. When the pool is full, new ones overwrite old ones in turn. */
 static Particle particles[MAX_PARTICLES];
 static int      particle_next;
 int             particles_alive;
 
 void particles_clear(void)
 {
-	for (int i = 0; i < MAX_PARTICLES; i++)
-		particles[i].life = 0;
+	particles_alive = 0;
 }
 
 void emit(int x, int y, int dx, int dy, int spread, int speed_min, int speed_rnd,
           int count, int life, uint32_t rgb)
 {
+	if (shed_load)
+		count = (count + 1) >> 1;   /* frames running long: half as many */
 	for (int i = 0; i < count; i++) {
-		Particle *p = &particles[particle_next];
-		particle_next = (particle_next + 1) & (MAX_PARTICLES - 1);
+		Particle *p;
+		if (particles_alive < MAX_PARTICLES) {
+			p = &particles[particles_alive++];
+		} else {
+			p = &particles[particle_next];
+			particle_next = (particle_next + 1) & (MAX_PARTICLES - 1);
+		}
 
 		int ux, uy;
 		if (dx == 0 && dy == 0) {
@@ -75,13 +83,12 @@ static void hole_pull(Particle *p, const Hole *h)
 
 void particles_update(void)
 {
-	particles_alive = 0;
-	for (int i = 0; i < MAX_PARTICLES; i++) {
+	for (int i = 0; i < particles_alive; ) {
 		Particle *p = &particles[i];
-		if (p->life <= 0)
+		if (--p->life <= 0) {
+			*p = particles[--particles_alive];   /* run the moved one next */
 			continue;
-		p->life--;
-		particles_alive++;
+		}
 
 		for (int h = 0; h < num_holes; h++)
 			hole_pull(p, &holes[h]);
@@ -95,15 +102,16 @@ void particles_update(void)
 		if (p->x > ARENA_WF) { p->x = ARENA_WF; p->vx = -p->vx; }
 		if (p->y < 0)        { p->y = 0;        p->vy = -p->vy; }
 		if (p->y > ARENA_HF) { p->y = ARENA_HF; p->vy = -p->vy; }
+		i++;
 	}
 }
 
 void particles_draw(void)
 {
-	for (int i = 0; i < MAX_PARTICLES; i++) {
+	for (int i = 0; i < particles_alive; i++) {
 		const Particle *p = &particles[i];
 		if (p->life <= 0)
-			continue;
+			continue;   /* a black hole can cut it to 0 */
 		int k  = (p->life << 8) / p->max_life;
 		int x0 = to_sx(p->x), y0 = to_sy(p->y);
 		int x1 = to_sx(p->x - p->vx * 3), y1 = to_sy(p->y - p->vy * 3);

@@ -116,7 +116,7 @@ static void hud_draw(void)
 		         pct(avg_cpu), pct(avg_gpu),
 		         pct(avg_stage[ST_UPDATE]), pct(avg_stage[ST_GRID]), pct(avg_stage[ST_DRAW]),
 		         enemies_active_total(), gfx_lines, particles_alive, bullets_alive,
-		         spawner_index(), grid_passes, grid_glow ? "ON" : "OFF",
+		         spawner_index(), grid_passes, !grid_glow ? "OFF" : shed_load ? "SHED" : "ON",
 		         frames_dropped, gfx_prims_dropped ? "  PRIMBUF FULL" : "",
 		         player.invincible ? "  INVINCIBLE" : "");
 	}

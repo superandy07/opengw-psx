@@ -13,6 +13,7 @@
  * its 1-unit grid. */
 int grid_passes = 1;
 int grid_glow   = 1;
+int shed_load   = 0;   /* set while frames run long: no glow, fewer particles */
 
 typedef struct {
 	int x, y;
@@ -20,6 +21,7 @@ typedef struct {
 } GridPoint;
 
 static GridPoint grid[GH][GW];
+
 
 /* Projected grid, packed the way the GPU wants it: xy = (y << 16) | x,
  * rgb = 0x00BBGGRR. Filled by grid_project(), read by grid_draw(). */
@@ -191,6 +193,8 @@ __attribute__((noinline)) static void grid_apply_attractors(void)
 		int x1 = imin(GW - 2, (a->x + reach) / cell + 1);
 		int y0 = imax(1,      (a->y - reach) / cell);
 		int y1 = imin(GH - 2, (a->y + reach) / cell + 1);
+		if (y0 > y1 || x0 > x1)
+			continue;
 		if (a->w)
 			apply_ring(a, x0, x1, y0, y1);
 		else
@@ -284,12 +288,12 @@ void grid_draw(void)
 	 * between the packed x and y halves in a way that matters. */
 	for (int y = y0; y <= y1; y++) {
 		grid_polyline(&gxy[y][x0], &grgb[y][x0], 1, x1 - x0 + 1, 0, 0);
-		if (grid_glow)
+		if (grid_glow && !shed_load)
 			grid_polyline(&gxy[y][x0], &grgb[y][x0], 1, x1 - x0 + 1, 0x10000, 1);
 	}
 	for (int x = x0; x <= x1; x++) {
 		grid_polyline(&gxy[y0][x], &grgb[y0][x], GW, y1 - y0 + 1, 0, 0);
-		if (grid_glow)
+		if (grid_glow && !shed_load)
 			grid_polyline(&gxy[y0][x], &grgb[y0][x], GW, y1 - y0 + 1, 1, 1);
 	}
 }

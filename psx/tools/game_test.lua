@@ -15,6 +15,8 @@
 local ffi = require('ffi')
 local outdir = os.getenv('OPENGW_SHOTS') or 'shots'
 local stats_addr = tonumber(os.getenv('OPENGW_STATS_ADDR') or '0')
+-- With -interpreter, OPENGW_PROF=file profiles the stress phase alone.
+local prof_out = os.getenv('OPENGW_PROF')
 
 local B = {
     SELECT = 0, START = 3, UP = 4, RIGHT = 5, DOWN = 6, LEFT = 7,
@@ -116,9 +118,18 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
         end
     end
 
+    if prof_out and frame == 1600 then
+        PCSX.Profiler.stop()
+        PCSX.Profiler.clear()
+        PCSX.Profiler.start()
+    end
     if shots[frame] then save(shots[frame]) end
     if frame >= QUIT then
         print(string.format('peak (stress phase): cpu=%d%% enemies=%d', pct(peak.cpu), peak.enemies))
+        if prof_out then
+            PCSX.Profiler.stop()
+            PCSX.Profiler.saveCallgrind(prof_out)
+        end
         PCSX.quit(0)
     end
 end)

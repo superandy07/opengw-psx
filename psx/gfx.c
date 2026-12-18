@@ -62,6 +62,16 @@ void gfx_flip(void)
 	t_gpu = VSync(1);
 	VSync(0);
 
+	/* Shed the grid glow while frames run long; bring it back once there
+	 * has been room to spare for a second. */
+	static int calm;
+	if (t_gpu > LINES_PER_FRAME - 8) {
+		shed_load = 1;
+		calm = 0;
+	} else if (shed_load && t_gpu < LINES_PER_FRAME * 3 / 4 && ++calm >= 60) {
+		shed_load = 0;
+	}
+
 	int vb = VSync(-1);
 	if (vb - last_vblank > 1)
 		frames_dropped += vb - last_vblank - 1;
@@ -123,6 +133,24 @@ void gfx_text(int x, int y, const char *text)
 	if (next_prim + 2048 >= &b->prims[PRIM_BYTES])
 		return;
 	next_prim = (uint8_t *) FntSort(&b->ot[Z_HUD], next_prim, x, y, text);
+}
+
+/* Flat semi-transparent polylines (GPU command 0x48 + 2) through packed
+ * screen points xy[]: strips is count, indices..., count, indices..., 0.
+ * The caller culls whole models; the GPU clips the rest. */
+void gfx_strips(int z, const uint32_t *xy, const uint8_t *strips, uint32_t rgb)
+{
+	for (int n; (n = *strips++) != 0; strips += n) {
+		uint32_t *p = (uint32_t *) gfx_prim(z, (n + 3) * 4);
+		if (!p)
+			return;
+		setlen(p, n + 2);
+		p[1] = 0x4a000000 | rgb;
+		for (int i = 0; i < n; i++)
+			p[2 + i] = xy[strips[i]];
+		p[n + 2] = 0x55555555;
+		gfx_lines += n - 1;
+	}
 }
 
 /* Circle as a flat polyline (GPU command 0x48 + 2). r in world units 20.12. */
