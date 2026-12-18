@@ -96,25 +96,21 @@ extern int cam_x, cam_y;
 static inline int to_sx(int x) { return (x >> PX_SHIFT) - cam_x; }
 static inline int to_sy(int y) { return (y >> PX_SHIFT) - cam_y; }
 
-/* 3D view: the arena is a tilted plane seen in perspective through the
- * GTE. The camera looks at the same point the 2D camera centres on. */
+/* Top-down 3D view: the grid is a floor below the play plane, seen in
+ * perspective through the GTE. The play plane projects exactly as in 2D. */
 extern int view_3d;
+#define GRID_DEPTH_3D 80
 void     view_set_3d(int on);
-void     view_begin(void);                    /* once a frame, after cam_x/y */
-uint32_t view_project_px(int px, int py);     /* world pixels -> packed screen xy */
-void     view_extent(int *left, int *right, int *top, int *bottom);   /* world px seen */
+void     view_begin(void);                        /* once a frame, after cam_x/y */
+uint32_t view_project_pxz(int px, int py, int z);  /* world pixels, depth -> packed xy */
+void     view_extent(int z, int *left, int *right, int *top, int *bottom);   /* world px seen */
+void     view_draw_well(uint32_t rgb);
 
-/* World 20.12 -> screen, in either view. */
+/* World 20.12 on the play plane -> screen. */
 static inline void project(int x, int y, int *sx, int *sy)
 {
-	if (!view_3d) {
-		*sx = to_sx(x);
-		*sy = to_sy(y);
-	} else {
-		uint32_t r = view_project_px(x >> PX_SHIFT, y >> PX_SHIFT);
-		*sx = (int16_t) r;
-		*sy = (int16_t) (r >> 16);
-	}
+	*sx = to_sx(x);
+	*sy = to_sy(y);
 }
 
 void  gfx_init(void);

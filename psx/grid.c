@@ -247,7 +247,7 @@ static int vis_x0, vis_x1, vis_y0, vis_y1;
 static void grid_visible(void)
 {
 	int l, r, top, bottom;
-	view_extent(&l, &r, &top, &bottom);
+	view_extent(view_3d ? GRID_DEPTH_3D : 0, &l, &r, &top, &bottom);
 	vis_x0 = imax(0,      l / GRID_CELL_PX - 1);
 	vis_x1 = imin(GW - 1, r / GRID_CELL_PX + 2);
 	vis_y0 = imax(0,      top / GRID_CELL_PX - 1);
@@ -277,7 +277,7 @@ __attribute__((noinline)) static void grid_project(void)
 		uint32_t *xy = &gxy[y][vis_x0];
 		if (view_3d) {
 			for (int x = vis_x0; x <= vis_x1; x++, p++)
-				*xy++ = view_project_px(p->x >> PX_SHIFT, p->y >> PX_SHIFT);
+				*xy++ = view_project_pxz(p->x >> PX_SHIFT, p->y >> PX_SHIFT, GRID_DEPTH_3D);
 		} else {
 			for (int x = vis_x0; x <= vis_x1; x++, p++) {
 				int sx = (p->x >> PX_SHIFT) - cam_x;

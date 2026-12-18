@@ -134,6 +134,7 @@ static void border_draw(void)
 	gfx_line_world(Z_BORDER, ARENA_WF, 0, ARENA_WF, ARENA_HF, c);
 	gfx_line_world(Z_BORDER, ARENA_WF, ARENA_HF, 0, ARENA_HF, c);
 	gfx_line_world(Z_BORDER, 0, ARENA_HF, 0, 0, c);
+	view_draw_well(RGB(70, 70, 140));
 }
 
 /* ------------------------------------------------------------------------ */
