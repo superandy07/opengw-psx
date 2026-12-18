@@ -246,10 +246,12 @@ static int vis_x0, vis_x1, vis_y0, vis_y1;
 
 static void grid_visible(void)
 {
-	vis_x0 = imax(0,      cam_x / GRID_CELL_PX - 1);
-	vis_x1 = imin(GW - 1, (cam_x + SCREEN_W) / GRID_CELL_PX + 2);
-	vis_y0 = imax(0,      cam_y / GRID_CELL_PX - 1);
-	vis_y1 = imin(GH - 1, (cam_y + SCREEN_H) / GRID_CELL_PX + 2);
+	int l, r, top, bottom;
+	view_extent(&l, &r, &top, &bottom);
+	vis_x0 = imax(0,      l / GRID_CELL_PX - 1);
+	vis_x1 = imin(GW - 1, r / GRID_CELL_PX + 2);
+	vis_y0 = imax(0,      top / GRID_CELL_PX - 1);
+	vis_y1 = imin(GH - 1, bottom / GRID_CELL_PX + 2);
 }
 
 /* Grid colour by "energy" (movement + displacement), 0..180. */
@@ -273,10 +275,15 @@ __attribute__((noinline)) static void grid_project(void)
 	for (int y = vis_y0; y <= vis_y1; y++) {
 		const GridPoint *p = &grid[y][vis_x0];
 		uint32_t *xy = &gxy[y][vis_x0];
-		for (int x = vis_x0; x <= vis_x1; x++, p++) {
-			int sx = (p->x >> PX_SHIFT) - cam_x;
-			int sy = (p->y >> PX_SHIFT) - cam_y;
-			*xy++ = ((uint32_t) sy << 16) | (sx & 0xffff);
+		if (view_3d) {
+			for (int x = vis_x0; x <= vis_x1; x++, p++)
+				*xy++ = view_project_px(p->x >> PX_SHIFT, p->y >> PX_SHIFT);
+		} else {
+			for (int x = vis_x0; x <= vis_x1; x++, p++) {
+				int sx = (p->x >> PX_SHIFT) - cam_x;
+				int sy = (p->y >> PX_SHIFT) - cam_y;
+				*xy++ = ((uint32_t) sy << 16) | (sx & 0xffff);
+			}
 		}
 
 		int x0 = vis_x0 + ((vis_x0 + y + parity) & 1);

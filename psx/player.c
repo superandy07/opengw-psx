@@ -297,11 +297,11 @@ static void ship_lines(int scale, uint32_t rgb)
 	for (int i = 0; i < 8; i++) {
 		int mx = fmul(ship_model[i][0], scale);
 		int my = fmul(ship_model[i][1], scale);
-		/* Model y = -1 is the nose; rotate it onto the heading. */
-		int wx = player.x + ((-my * player.hx - mx * player.hy) >> FX);
-		int wy = player.y + ((-my * player.hy + mx * player.hx) >> FX);
-		sx[i] = to_sx(wx);
-		sy[i] = to_sy(wy);
+		/* Model y = -1 is the tail (the PC puts the exhaust there) and the
+		 * open claw at +y faces forward: rotate +y onto the heading. */
+		int wx = player.x + ((my * player.hx - mx * player.hy) >> FX);
+		int wy = player.y + ((my * player.hy + mx * player.hx) >> FX);
+		project(wx, wy, &sx[i], &sy[i]);
 	}
 	for (int i = 0; i < 8; i++) {
 		int j = (i + 1) & 7;

@@ -2,6 +2,7 @@
  * Display setup, double buffering, primitive allocation and line drawing.
  * Licence: GPL-3.0, same as OpenGW.
  */
+#include <inline_c.h>
 #include "game.h"
 
 #define PRIM_BYTES (112 * 1024)
@@ -124,7 +125,86 @@ void gfx_line(int z, int x0, int y0, int x1, int y1, uint32_t rgb)
 
 void gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb)
 {
-	gfx_line(z, to_sx(x0), to_sy(y0), to_sx(x1), to_sy(y1), rgb);
+	int sx0, sy0, sx1, sy1;
+	project(x0, y0, &sx0, &sy0);
+	project(x1, y1, &sx1, &sy1);
+	gfx_line(z, sx0, sy0, sx1, sy1, rgb);
+}
+
+/* ------------------------------------------------------------------------ */
+/* 3D view                                                                  */
+
+/* The plane is turned VIEW_TILT about the screen's x axis, far side up, and
+ * sits VIEW_DIST in front of the eye; the projection distance is the same,
+ * so things level with the camera's look point keep their 2D size. */
+#define VIEW_TILT  398    /* 4096 = full turn: ~35 degrees */
+#define VIEW_DIST  320
+#define VIEW_OFY   140    /* look point on screen: a bit low, to see further ahead */
+
+int view_3d;
+static int view_cx, view_cy;      /* look point, world pixels */
+static int ext_left, ext_right, ext_top, ext_bottom;
+
+void view_set_3d(int on)
+{
+	view_3d = on;
+	if (!on)
+		return;
+	int c = icos(VIEW_TILT), s = isin(VIEW_TILT);   /* 4.12 */
+	/* Rotation about x: (x, y, 0) -> (x, y cos, -y sin). */
+	MATRIX m = { { { 4096, 0, 0 }, { 0, (int16_t) c, (int16_t) s }, { 0, (int16_t) -s, (int16_t) c } },
+	             { 0, 0, VIEW_DIST } };
+	__asm__ volatile("" ::: "memory");   /* the SDK macros read m behind GCC's back */
+	gte_SetRotMatrix(&m);
+	gte_SetTransMatrix(&m);
+	gte_SetGeomOffset(SCREEN_W / 2, VIEW_OFY);
+	gte_SetGeomScreen(VIEW_DIST);
+
+	/* World rows at the top and bottom screen edges: solve
+	 * s = H y cos / (D - y sin) for y, with H = D. */
+	int top = -VIEW_OFY, bottom = SCREEN_H - VIEW_OFY;
+	ext_top    = (top * VIEW_DIST * 64) / ((VIEW_DIST * c + top * s) >> 6);
+	ext_bottom = (bottom * VIEW_DIST * 64) / ((VIEW_DIST * c + bottom * s) >> 6);
+	/* Widest at the far (top) edge. */
+	int z_far = VIEW_DIST - ((ext_top * s) >> 12);
+	ext_right = ((SCREEN_W / 2) * z_far) / VIEW_DIST;
+	ext_left  = -ext_right;
+}
+
+void view_begin(void)
+{
+	view_cx = cam_x + SCREEN_W / 2;
+	view_cy = cam_y + SCREEN_H / 2;
+}
+
+/* RTPS on (x, y, 0), straight from and to CPU registers. (The SDK's
+ * gte_ldv0 reads an SVECTOR through memory the compiler doesn't know the
+ * asm reads, so it may never store it.) */
+uint32_t view_project_px(int px, int py)
+{
+	uint32_t vxy = ((uint32_t) (py - view_cy) << 16) | ((px - view_cx) & 0xffff);
+	uint32_t r;
+	__asm__ volatile(
+		"mtc2  %1, $0\n\t"
+		"mtc2  $zero, $1\n\t"
+		"nop\n\t"
+		"nop\n\t"
+		"cop2  0x0180001\n\t"   /* RTPS, sf = 1 */
+		"mfc2  %0, $14\n\t"      /* SXY2: waits for the GTE */
+		"nop\n\t"
+		: "=r" (r) : "r" (vxy));
+	return r;
+}
+
+void view_extent(int *left, int *right, int *top, int *bottom)
+{
+	if (!view_3d) {
+		*left = cam_x; *right = cam_x + SCREEN_W;
+		*top  = cam_y; *bottom = cam_y + SCREEN_H;
+		return;
+	}
+	*left = view_cx + ext_left;  *right  = view_cx + ext_right;
+	*top  = view_cy + ext_top;   *bottom = view_cy + ext_bottom;
 }
 
 void gfx_text(int x, int y, const char *text)
@@ -156,7 +236,10 @@ void gfx_strips(int z, const uint32_t *xy, const uint8_t *strips, uint32_t rgb)
 /* Circle as a flat polyline (GPU command 0x48 + 2). r in world units 20.12. */
 void gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments)
 {
-	int sx = to_sx(x), sy = to_sy(y), sr = r >> PX_SHIFT;
+	int sx, sy, sr = r >> PX_SHIFT;
+	project(x, y, &sx, &sy);
+	if (view_3d)
+		sr *= 2;   /* nearer things look bigger: cull loosely */
 	if (sx + sr < 0 || sx - sr >= SCREEN_W || sy + sr < 0 || sy - sr >= SCREEN_H)
 		return;
 	if (segments > 120)
@@ -170,6 +253,11 @@ void gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments)
 	int step = 4096 / segments;
 	for (int i = 0; i <= segments; i++) {
 		int a = (i * step) & 4095;
+		if (view_3d) {
+			p[2 + i] = view_project_px((x >> PX_SHIFT) + ((icos(a) * (r >> PX_SHIFT)) >> FX),
+			                           (y >> PX_SHIFT) + ((isin(a) * (r >> PX_SHIFT)) >> FX));
+			continue;
+		}
 		int px = sx + ((icos(a) * sr) >> FX);
 		int py = sy + ((isin(a) * sr) >> FX);
 		p[2 + i] = ((uint32_t) py << 16) | (px & 0xffff);

@@ -96,6 +96,27 @@ extern int cam_x, cam_y;
 static inline int to_sx(int x) { return (x >> PX_SHIFT) - cam_x; }
 static inline int to_sy(int y) { return (y >> PX_SHIFT) - cam_y; }
 
+/* 3D view: the arena is a tilted plane seen in perspective through the
+ * GTE. The camera looks at the same point the 2D camera centres on. */
+extern int view_3d;
+void     view_set_3d(int on);
+void     view_begin(void);                    /* once a frame, after cam_x/y */
+uint32_t view_project_px(int px, int py);     /* world pixels -> packed screen xy */
+void     view_extent(int *left, int *right, int *top, int *bottom);   /* world px seen */
+
+/* World 20.12 -> screen, in either view. */
+static inline void project(int x, int y, int *sx, int *sy)
+{
+	if (!view_3d) {
+		*sx = to_sx(x);
+		*sy = to_sy(y);
+	} else {
+		uint32_t r = view_project_px(x >> PX_SHIFT, y >> PX_SHIFT);
+		*sx = (int16_t) r;
+		*sy = (int16_t) (r >> 16);
+	}
+}
+
 void  gfx_init(void);
 void  gfx_flip(void);
 void *gfx_prim(int z, int size);
@@ -116,6 +137,7 @@ extern int frames_dropped;
 
 extern int grid_passes;
 extern int grid_glow;
+extern int input_digital;
 extern int shed_load;
 void grid_init(void);
 void grid_push(int x, int y, int r, int s);           /* disc push */

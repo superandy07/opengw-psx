@@ -113,8 +113,9 @@ void particles_draw(void)
 		if (p->life <= 0)
 			continue;   /* a black hole can cut it to 0 */
 		int k  = (p->life << 8) / p->max_life;
-		int x0 = to_sx(p->x), y0 = to_sy(p->y);
-		int x1 = to_sx(p->x - p->vx * 3), y1 = to_sy(p->y - p->vy * 3);
+		int x0, y0, x1, y1;
+		project(p->x, p->y, &x0, &y0);
+		project(p->x - p->vx * 3, p->y - p->vy * 3, &x1, &y1);
 		if (x0 == x1 && y0 == y1)
 			x1++;
 		gfx_line(Z_PARTICLES, x0, y0, x1, y1, rgb_scale(p->rgb, k));

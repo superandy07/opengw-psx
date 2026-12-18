@@ -1418,13 +1418,23 @@ static void draw_pose(const Pose *p, uint32_t rgb)
 		int t = m00; m00 = m01; m01 = t;
 		t = m10; m10 = m11; m11 = t;
 	}
-	int ox = to_sx(p->x), oy = to_sy(p->y);
 	uint32_t xy[14];
-	for (int i = 0; i < m->nverts; i++) {
-		int lx = m->v[i][0], ly = m->v[i][1];
-		int sx = ox + ((lx * m00 + ly * m01) >> (FX + PX_SHIFT));
-		int sy = oy + ((lx * m10 + ly * m11) >> (FX + PX_SHIFT));
-		xy[i] = ((uint32_t) sy << 16) | (sx & 0xffff);
+	if (view_3d) {
+		/* Each vertex through the GTE, from world pixels. */
+		int ox = p->x >> PX_SHIFT, oy = p->y >> PX_SHIFT;
+		for (int i = 0; i < m->nverts; i++) {
+			int lx = m->v[i][0], ly = m->v[i][1];
+			xy[i] = view_project_px(ox + ((lx * m00 + ly * m01) >> (FX + PX_SHIFT)),
+			                        oy + ((lx * m10 + ly * m11) >> (FX + PX_SHIFT)));
+		}
+	} else {
+		int ox = to_sx(p->x), oy = to_sy(p->y);
+		for (int i = 0; i < m->nverts; i++) {
+			int lx = m->v[i][0], ly = m->v[i][1];
+			int sx = ox + ((lx * m00 + ly * m01) >> (FX + PX_SHIFT));
+			int sy = oy + ((lx * m10 + ly * m11) >> (FX + PX_SHIFT));
+			xy[i] = ((uint32_t) sy << 16) | (sx & 0xffff);
+		}
 	}
 	gfx_strips(Z_ENEMIES, xy, m->strips, rgb);
 }
@@ -1444,11 +1454,14 @@ static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
 static void draw_tail(const Enemy *e, int p, uint32_t rgb)
 {
 	const SnakeTail *t = &tails[e->a0];
-	if (to_sx(t->x1) < -8 || to_sx(t->x0) > SCREEN_W + 8 ||
-	    to_sy(t->y1) < -8 || to_sy(t->y0) > SCREEN_H + 8)
+	int l, r, top, bottom;   /* world pixels in view */
+	view_extent(&l, &r, &top, &bottom);
+	if ((t->x1 >> PX_SHIFT) < l - 8 || (t->x0 >> PX_SHIFT) > r + 8 ||
+	    (t->y1 >> PX_SHIFT) < top - 8 || (t->y0 >> PX_SHIFT) > bottom + 8)
 		return;
 	for (int i = 0; i < SNAKE_SEGMENTS; i++) {
-		int px = to_sx(t->sx[i]), py = to_sy(t->sy[i]);
+		int px, py;
+		project(t->sx[i], t->sy[i], &px, &py);
 		if (px < -8 || px > SCREEN_W + 8 || py < -8 || py > SCREEN_H + 8)
 			continue;
 		Pose ps = { &m_segment, t->sx[i], t->sy[i], t->sa[i],
@@ -1534,7 +1547,8 @@ void enemies_draw(void)
 		}
 
 		/* Skip anything well off screen. */
-		int px = to_sx(e->hx), py = to_sy(e->hy);
+		int px, py;
+		project(e->hx, e->hy, &px, &py);
 		if (px < -64 || px > SCREEN_W + 64 || py < -64 || py > SCREEN_H + 64)
 			continue;
 

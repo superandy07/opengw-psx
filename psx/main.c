@@ -15,6 +15,7 @@
  *   L2 + circle    spawn a snake, a black hole and a repulsor nearby
  *   L2 + SELECT    grid glow on/off
  *   L2 + L1        grid passes per frame (1-4)
+ *   L2 + square    3D view on/off
  *
  * Licence: GPL-3.0, same as OpenGW.
  */
@@ -84,6 +85,9 @@ static void hud_draw(void)
 	gfx_text(8, 8, score_text);
 	gfx_text(SCREEN_W - 8 - 8 * 17, 8, status_text);
 
+	/* A DualShock starts in digital mode, with no sticks: say how to aim. */
+	if (input_digital && game_mode == GAME_PLAYING)
+		gfx_text(SCREEN_W / 2 - 4 * 39, SCREEN_H - 16, "FIRE WITH FACE BUTTONS, OR PRESS ANALOG");
 	if (game_mode == GAME_PAUSED)
 		gfx_text(SCREEN_W / 2 - 24, SCREEN_H / 2 - 4, "PAUSED");
 
@@ -142,6 +146,7 @@ static void handle_buttons(const Input *in)
 		if (in->pressed & PAD_CIRCLE)   enemies_debug_spawn_specials();
 		if (in->pressed & PAD_SELECT)   grid_glow ^= 1;
 		if (in->pressed & PAD_L1)       grid_passes = (grid_passes % 4) + 1;
+		if (in->pressed & PAD_SQUARE)   view_set_3d(!view_3d);
 		return;
 	}
 
@@ -195,6 +200,7 @@ int main(int argc, const char **argv)
 			cam_y = clampi((player.y >> PX_SHIFT) - SCREEN_H / 2,
 			               -CAM_MARGIN, ARENA_HPX + CAM_MARGIN - SCREEN_H);
 		}
+		view_begin();
 		int t1 = VSync(1);
 		if (game_mode != GAME_PAUSED)
 			grid_update();

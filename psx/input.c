@@ -8,6 +8,7 @@
 
 static uint8_t  pad_buf[2][34];
 static uint16_t pad_prev;
+int input_digital;   /* a pad is connected but sends no stick data */
 
 #define STICK_DEAD 28
 
@@ -67,12 +68,14 @@ void input_read(Input *in)
 	in->move_full = 1;
 	in->held = in->pressed = 0;
 
+	input_digital = 0;
 	if (pad->stat != 0)
 		return;
 	if (pad->type != PAD_ID_DIGITAL && pad->type != PAD_ID_ANALOG_STICK &&
 	    pad->type != PAD_ID_ANALOG)
 		return;
 
+	input_digital = pad->type == PAD_ID_DIGITAL;
 	uint16_t held = ~pad->btn;
 	in->held    = held;
 	in->pressed = held & ~pad_prev;

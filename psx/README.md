@@ -37,7 +37,22 @@ Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 | START | Pause; new game after game over |
 | SELECT | Performance readout on/off |
 
-The sticks only work with a DualShock in analog mode (red LED).
+The sticks only work with a DualShock in analog mode (red LED). A DualShock
+starts in digital mode: press its ANALOG button. While the pad is digital, the
+game shows a reminder at the bottom of the screen.
+
+In DuckStation, set the controller type to **Analog Controller** (the default
+is a digital pad, with no right stick), then press the Analog toggle in game
+or turn on **Force Analog Mode on Reset**.
+
+### 3D view
+
+L2 + □ turns on a 3D view: the arena becomes a plane tilted about 35° away
+from you, seen in perspective. The projection runs on the GTE (the PS1's
+geometry coprocessor), one RTPS per point. Normal play costs about 10% more
+of a frame than the flat view, because more of the far side of the grid is
+in sight. The camera settings are `VIEW_TILT`, `VIEW_DIST` and `VIEW_OFY` in
+gfx.c.
 
 Debug keys (hold L2):
 
@@ -48,6 +63,7 @@ Debug keys (hold L2):
 | L2 + ○ | Spawn a snake, a black hole and a repulsor near the ship |
 | L2 + SELECT | Grid glow on/off |
 | L2 + L1 | Grid passes per frame, 1 → 4 |
+| L2 + □ | 3D view on/off |
 
 ## Source layout
 
