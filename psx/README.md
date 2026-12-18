@@ -127,19 +127,19 @@ Percentages are of one 60Hz frame; over 100% means the game slows down.
 
 | Scene | Frame time | FPS |
 |---|---|---|
-| Normal play, 0–20 enemies | 43–72% | 60, no dropped frames |
+| Normal play, 0–20 enemies | 43–72% (56% on average) | 60, no dropped frames |
 | Normal play plus a snake, black hole and repulsor | 55–79% | 60 (1 dropped frame in 1,500) |
-| Stress, up to 75 enemies (enemy cap on) | ~100–105% on average (peak 214%, during bombs) | ~55–60 |
+| Stress, up to 75 enemies (enemy cap on) | ~95% on average; 20 of 47 samples over 100% (peak 165%, during bombs) | ~55–60 |
 
 The stress phase forces the spawn index to 20+ with an invincible ship.
 The spawner now holds back while 75 enemies are alive (`ENEMY_CAP` in
 spawner.c; a PS1 limit the PC game doesn't have). Rush waves drop whatever
 doesn't fit; corner swarms wait for room. Protons from a black hole burst
-can still go past the cap. With the cap at 100 the stress phase averaged ~107%. Before the cap, crowds reached 150–250 enemies
+can still go past the cap. With the cap at 100 the stress phase averaged ~107%, and ~105% at 75 before the grid changes below. Before the cap, crowds reached 150–250 enemies
 at ~135–145% of a frame (peak 279%). Before load shedding (below), the
 whole stress phase averaged about 145%.
 
-Rough budget: the grid costs about 25% of a frame, the HUD, ship, bullets
+Rough budget: the grid costs about 23% of a frame (17% while shedding), the HUD, ship, bullets
 and particles about 20%, and each enemy about 0.5%. Going from a cap of 100
 to 75 saved only a few percent: past that, it's the fixed costs (the grid
 spring simulation above all) and bomb and explosion spikes that run over.
@@ -172,7 +172,14 @@ What made it fast enough:
    skipped, explosions emit half as many particles, and enemies are pushed
    apart every other frame, twice as hard. Full quality comes back after
    a second with time to spare. The perf readout shows the glow as SHED
-   while this is on.
+   while this is on. The grid also drops to a checkerboard step (below).
+10. **Cheaper grid.** While shedding, the spring step only updates the
+    points where x + y has the frame's parity, which halves its cost.
+    Ripples travel about half as fast and fade more slowly then; a stiffer
+    spring to make up for it goes unstable. Grid colours are refreshed
+    for half the points each frame, all the time, since they change
+    slowly. Together these took the grid from ~25% to ~17% of a
+    stress-test frame.
 
 ## How to read the numbers
 

@@ -60,28 +60,65 @@ void grid_init(void)
 		}
 }
 
+/* Full step: every inner point, in place, once a pass. */
+static void step_full(void)
+{
+	for (int y = 1; y < GH - 1; y++) {
+		GridPoint *p = &grid[y][0];
+		for (int x = 1; x < GW - 1; x++) {
+			p++;
+			const GridPoint *l = p - 1, *r = p + 1;
+			const GridPoint *u = p - GW, *d = p + GW;
+
+			int ax = (l->x + r->x + u->x + d->x) >> 2;
+			int ay = (l->y + r->y + u->y + d->y) >> 2;
+
+			int vx = damp(p->vx + spring(ax - p->x));
+			int vy = damp(p->vy + spring(ay - p->y));
+			p->vx = vx;
+			p->vy = vy;
+
+			p->x = clampi(p->x + vx, 0, ARENA_WF);
+			p->y = clampi(p->y + vy, 0, ARENA_HF);
+		}
+	}
+}
+
+/* Checkerboard step: only the points where x + y has this frame's parity,
+ * for half the cost. Every point still moves every other frame, but ripples
+ * travel about half as fast and fade more slowly. A stiffer spring would
+ * make up the speed, but anything past ~1.1 goes unstable in this order. */
+static void step_checker(int colour)
+{
+	for (int y = 1; y < GH - 1; y++) {
+		int x0 = 1 + ((y + 1 + colour) & 1);
+		GridPoint *p = &grid[y][x0];
+		for (int x = x0; x < GW - 1; x += 2, p += 2) {
+			const GridPoint *l = p - 1, *r = p + 1;
+			const GridPoint *u = p - GW, *d = p + GW;
+
+			int ax = (l->x + r->x + u->x + d->x) >> 2;
+			int ay = (l->y + r->y + u->y + d->y) >> 2;
+
+			int vx = damp(p->vx + spring(ax - p->x));
+			int vy = damp(p->vy + spring(ay - p->y));
+			p->vx = vx;
+			p->vy = vy;
+
+			p->x = clampi(p->x + vx, 0, ARENA_WF);
+			p->y = clampi(p->y + vy, 0, ARENA_HF);
+		}
+	}
+}
+
+/* While frames run long the grid drops to the checkerboard step. */
 __attribute__((noinline)) static void grid_step(void)
 {
 	for (int pass = 0; pass < grid_passes; pass++) {
-		for (int y = 1; y < GH - 1; y++) {
-			GridPoint *p = &grid[y][0];
-			for (int x = 1; x < GW - 1; x++) {
-				p++;
-				const GridPoint *l = p - 1, *r = p + 1;
-				const GridPoint *u = p - GW, *d = p + GW;
-
-				int ax = (l->x + r->x + u->x + d->x) >> 2;
-				int ay = (l->y + r->y + u->y + d->y) >> 2;
-
-				int vx = damp(p->vx + spring(ax - p->x));
-				int vy = damp(p->vy + spring(ay - p->y));
-				p->vx = vx;
-				p->vy = vy;
-
-				p->x = clampi(p->x + vx, 0, ARENA_WF);
-				p->y = clampi(p->y + vy, 0, ARENA_HF);
-			}
-		}
+		if (shed_load)
+			step_checker((frame_count + pass) & 1);
+		else
+			step_full();
 	}
 }
 
@@ -227,27 +264,33 @@ static void energy_init(void)
 	}
 }
 
+/* Positions are projected every frame. Colours change slowly, so each frame
+ * only refreshes the half of them where x + y has the frame's parity. */
 __attribute__((noinline)) static void grid_project(void)
 {
 	grid_visible();
+	int parity = frame_count & 1;
 	for (int y = vis_y0; y <= vis_y1; y++) {
 		const GridPoint *p = &grid[y][vis_x0];
-		int rest_x = vis_x0 * GSTEP * ONE;
-		int rest_y = y * GSTEP * ONE;
-		uint32_t *xy = &gxy[y][vis_x0], *rgb = &grgb[y][vis_x0];
-		for (int x = vis_x0; x <= vis_x1; x++, p++, rest_x += GSTEP * ONE) {
+		uint32_t *xy = &gxy[y][vis_x0];
+		for (int x = vis_x0; x <= vis_x1; x++, p++) {
 			int sx = (p->x >> PX_SHIFT) - cam_x;
 			int sy = (p->y >> PX_SHIFT) - cam_y;
 			*xy++ = ((uint32_t) sy << 16) | (sx & 0xffff);
+		}
 
+		int x0 = vis_x0 + ((vis_x0 + y + parity) & 1);
+		p = &grid[y][x0];
+		uint32_t *rgb = &grgb[y][x0];
+		int rest_x = x0 * GSTEP * ONE;
+		int rest_y = y * GSTEP * ONE;
+		for (int x = x0; x <= vis_x1; x += 2, p += 2, rgb += 2, rest_x += 2 * GSTEP * ONE) {
 			int e = ((iabs(p->vx) + iabs(p->vy)) >> 6)
 			      + ((iabs(p->x - rest_x) + iabs(p->y - rest_y)) >> 8);
-			*rgb++ = energy_rgb[imin(e, ENERGY_MAX)];
+			*rgb = energy_rgb[imin(e, ENERGY_MAX)];
 		}
 	}
 }
-
-
 
 /* Each grid row and column is sent as one gouraud polyline (GPU command
  * 0x58, +2 for semi-transparent): one colour/xy word pair per point and a
