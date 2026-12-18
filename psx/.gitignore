@@ -1,3 +1,4 @@
 build/
 shots/*.raw
 shots/*.txt
+dist/
