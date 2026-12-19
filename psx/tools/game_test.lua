@@ -22,10 +22,19 @@ local prof_out = os.getenv('OPENGW_PROF')
 local flat_view = os.getenv('OPENGW_FLAT') == '1'
 -- OPENGW_SOUND_ADDR (the address of sound_stats) adds voice counts to the log.
 local sound_addr = tonumber(os.getenv('OPENGW_SOUND_ADDR') or '0')
+-- OPENGW_MUSIC_ADDR (music_stats) adds the CD audio state.
+local music_addr = tonumber(os.getenv('OPENGW_MUSIC_ADDR') or '0')
 local function sound_stats()
-    if sound_addr == 0 then return '' end
-    local m = ffi.cast('int32_t*', PCSX.getMemPtr() + bit.band(sound_addr, 0x1fffff))
-    return string.format(' voices=%2d peak=%2d sfx=%d', m[0], m[1], m[2])
+    local out = ''
+    if sound_addr ~= 0 then
+        local m = ffi.cast('int32_t*', PCSX.getMemPtr() + bit.band(sound_addr, 0x1fffff))
+        out = string.format(' voices=%2d peak=%2d sfx=%d', m[0], m[1], m[2])
+    end
+    if music_addr ~= 0 then
+        local m = ffi.cast('int32_t*', PCSX.getMemPtr() + bit.band(music_addr, 0x1fffff))
+        out = out .. string.format(' cd: tracks=%d track=%d loops=%d', m[0], m[1], m[2])
+    end
+    return out
 end
 
 local B = {

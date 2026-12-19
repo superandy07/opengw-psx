@@ -80,4 +80,9 @@
 		audio quality if you have a lossless copy of the source track).
 	-->
 	<!--<track type="audio" source="${PROJECT_SOURCE_DIR}/track2.wav" />-->
+
+	<!-- Music, the PC game's WAVs as they are (44.1 kHz 16-bit stereo, CD
+	     audio's own format). Track 2: in game. Track 3: game over. -->
+	<track type="audio" source="${PROJECT_SOURCE_DIR}/../sounds/musicloop.wav" />
+	<track type="audio" source="${PROJECT_SOURCE_DIR}/../sounds/menumusicloop.wav" />
 </iso_project>

@@ -24,7 +24,8 @@ original spawner, bombs, scoring, lives and game over.
 | Explosions and particles | Line fragments for enemies; up to 512 particles (the PC uses 3000) |
 | Weapon patterns 2 and 3 | Not yet |
 | Sound effects | Ported: 27 effects on the SPU, as on the PC (see below) |
-| Music, attract mode, high scores | Not yet |
+| Music | Ported: the PC's two loops as CD audio tracks |
+| Attract mode, high scores | Not yet |
 
 Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 
@@ -112,8 +113,25 @@ one-shots, panned by where the sound happened relative to the ship. A bomb
 can kill dozens of enemies in one frame, so the same sound won't restart
 within 3 frames or take more than 3 voices.
 
-The music loops (`musicloop.wav` and `menumusicloop.wav`, 71 MB between
-them) don't fit in SPU RAM; they would need CD audio or streaming.
+### Music
+
+The two music loops are too big for SPU RAM (71 MB between them), so they
+go on the disc as CD audio tracks. The WAVs are already CD audio's own
+format, 44.1 kHz 16-bit stereo (1,411 kbit/s), so they go on unchanged:
+
+| Track | File | Length | Plays |
+|---|---|---|---|
+| 2 | `musicloop.wav` | 4:15 | in game |
+| 3 | `menumusicloop.wav` | 2:27 | at game over, as on the PC |
+
+The drive plays them by itself and the SPU mixes them with the effects, so
+music uses no CPU time or RAM. `music.c` sets auto-pause, so the drive
+stops at the end of a track and raises an interrupt; the main loop then
+starts the track again. Music sits at about a fifth of full volume, the
+PC's balance against the effects, and drops lower while paused.
+
+Music needs the disc image (`opengw.bin` + `.cue`). Booted as a bare EXE
+there is no disc, so the game runs silent of music, with effects only.
 
 To rebuild the bank after changing a WAV or the list in the script (needs
 Python 3, NumPy and ffmpeg):
@@ -174,6 +192,10 @@ OPENGW_SHOTS=shots pcsx-redux -no-ui -run -fastboot -interpreter -softgpu -gpudr
   -bios /path/to/openbios.bin -loadexe build/opengw.exe -dofile tools/game_test.lua
 python3 tools/raw2png.py shots
 ```
+
+To log sound and music too, set `OPENGW_SOUND_ADDR` and `OPENGW_MUSIC_ADDR`
+to the addresses of `sound_stats` and `music_stats` the same way. Music needs
+the disc: boot `-iso build/opengw.cue` in place of `-loadexe build/opengw.exe`.
 
 Add `-callgrind profile.out` to profile the CPU (or set `OPENGW_PROF=profile.out`
 to profile only the stress phase), then summarise it with

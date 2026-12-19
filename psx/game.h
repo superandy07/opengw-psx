@@ -268,3 +268,10 @@ void sound_play(int id);
 void sound_play_at(int id, int x);        /* panned by x relative to the ship */
 void sound_loop(int slot, int id, int pitch);   /* id < 0: off; pitch 4.12 */
 void sound_stop_loops(void);
+
+/* music.c: CD audio tracks. */
+enum { TRACK_GAME = 2, TRACK_MENU = 3 };
+void music_init(void);
+void music_play(int track);   /* loops it; 0 stops */
+void music_duck(int on);
+void music_update(void);

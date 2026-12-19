@@ -45,6 +45,7 @@ void game_over(void)
 	game_over_timer = 0;
 	sound_stop_loops();
 	sound_play(SFX_PLAYER_DEAD);
+	music_play(TRACK_MENU);
 	if (player.score > high_score)
 		high_score = player.score;
 }
@@ -56,6 +57,7 @@ static void new_game(void)
 	player_new_game();
 	spawner_init();
 	game_mode = GAME_PLAYING;
+	music_play(TRACK_GAME);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -161,9 +163,11 @@ static void handle_buttons(const Input *in)
 			game_mode = GAME_PAUSED;
 			sound_stop_loops();
 			sound_play(SFX_MENU);
+			music_duck(1);
 		} else if (game_mode == GAME_PAUSED) {
 			game_mode = GAME_PLAYING;
 			sound_play(SFX_MENU);
+			music_duck(0);
 		}
 		else if (game_mode == GAME_OVER && game_over_timer > 60)
 			new_game();
@@ -177,6 +181,7 @@ int main(int argc, const char **argv)
 
 	gfx_init();
 	sound_init();
+	music_init();
 	InitGeom();
 	view_set_3d(1);   /* top-down 3D by default; L2 + square for flat */
 	input_init();
@@ -187,6 +192,7 @@ int main(int argc, const char **argv)
 		Input in;
 		input_read(&in);
 		handle_buttons(&in);
+		music_update();
 
 		int t0 = VSync(1);
 		if (game_mode != GAME_PAUSED) {
