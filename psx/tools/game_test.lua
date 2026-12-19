@@ -32,7 +32,7 @@ local function sound_stats()
     end
     if music_addr ~= 0 then
         local m = ffi.cast('int32_t*', PCSX.getMemPtr() + bit.band(music_addr, 0x1fffff))
-        out = out .. string.format(' cd: tracks=%d track=%d loops=%d', m[0], m[1], m[2])
+        out = out .. string.format(' cd: tracks=%d track=%d loops=%d start2=%d start3=%d play=%d', m[0], m[1], m[2], m[3], m[4], m[5])
     end
     return out
 end

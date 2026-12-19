@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <psxcd.h>
 #include <psxspu.h>
+#include <psxgpu.h>
 #include "game.h"
 
 #define MAX_TRACKS 99           /* the most a CD can hold */
@@ -27,14 +28,17 @@ static CdlLOC   toc[MAX_TRACKS + 1];
 static int      current = -1;     /* playing track, -1 none */
 static volatile int ended;
 
-/* For the emulator test: tracks found, track playing, times looped. */
-struct { int tracks, current, loops; } music_stats;
+/* For the emulator test: tracks found, track playing, times looped, and
+ * where tracks 2 and 3 start (absolute sectors, 75 a second). */
+struct { int tracks, current, loops, start[2], play_vblanks; } music_stats;
+static int started_at;
 
 static void on_auto_pause(CdlIntrResult r, uint8_t *result)
 {
 	(void)r;
 	(void)result;
 	ended = 1;
+	music_stats.play_vblanks = VSync(-1) - started_at;
 }
 
 /* Track start times. CdGetToc() came back empty in PCSX-Redux, so ask the
@@ -59,6 +63,34 @@ static int read_toc(void)
 	return last;
 }
 
+static int msf_to_sectors(int m, int s, int f)
+{
+	return (btoi(m) * 60 + btoi(s)) * 75 + btoi(f);
+}
+
+/* GetTD gives a track's start to the second only, so playing from it can
+ * begin up to a second early, in the 2-second gap before the music. Seek
+ * there and read the drive's position from subchannel Q: inside the gap
+ * (index 0) the time relative to the track counts down to where index 1,
+ * the music, begins; past it (index 1) it counts up from there. Either way
+ * that gives the exact sector. Done once per track at startup. */
+static int exact_start(int track)
+{
+	CdlLOC *loc = &toc[track - 1];
+	CdlLOCINFOP q;
+	if (!CdControlB(CdlSeekP, loc, 0) || !CdControlB(CdlGetlocP, 0, (uint8_t *)&q))
+		return 0;
+	if (q.track != loc->track)
+		return 0;
+	int abs = msf_to_sectors(q.minute, q.second, q.sector);
+	int rel = msf_to_sectors(q.track_minute, q.track_second, q.track_sector);
+	int start = q.index == 0 ? abs + rel : abs - rel;
+	loc->minute = itob(start / 4500);
+	loc->second = itob(start / 75 % 60);
+	loc->sector = itob(start % 75);
+	return start;
+}
+
 void music_init(void)
 {
 	cd_ok = CdInit();
@@ -66,6 +98,8 @@ void music_init(void)
 		return;
 	num_tracks = read_toc();
 	music_stats.tracks = num_tracks;
+	for (int t = TRACK_GAME; t <= TRACK_MENU && t <= num_tracks; t++)
+		music_stats.start[t - TRACK_GAME] = exact_start(t);
 	uint8_t mode = CdlModeDA | CdlModeAP;
 	CdControlB(CdlSetmode, &mode, 0);
 	CdAutoPauseCallback(on_auto_pause);
@@ -75,6 +109,7 @@ void music_init(void)
 static void start(int track)
 {
 	ended = 0;
+	started_at = VSync(-1);
 	music_stats.current = track;
 	CdControl(CdlSetloc, &toc[track - 1], 0);
 	CdControl(CdlPlay, 0, 0);

@@ -127,7 +127,16 @@ format, 44.1 kHz 16-bit stereo (1,411 kbit/s), so they go on unchanged:
 The drive plays them by itself and the SPU mixes them with the effects, so
 music uses no CPU time or RAM. `music.c` sets auto-pause, so the drive
 stops at the end of a track and raises an interrupt; the main loop then
-starts the track again. Music sits at about a fifth of full volume, the
+starts the track again.
+
+The loop starts exactly where the music does. The drive's track list gives
+start times to the second only, and each audio track has a 2-second silent
+gap in front of it, so playing from that time could begin up to a second
+into the gap. At startup the game seeks to it once per track and reads the
+position from the disc's subcode, which inside the gap counts down to the
+first sector of music. In PCSX-Redux this finds the same sectors as the cue
+sheet, and a restart takes about one frame. On a real console the seek back
+to the start of the track takes a little longer. Music sits at about a fifth of full volume, the
 PC's balance against the effects, and drops lower while paused.
 
 Music needs the disc image (`opengw.bin` + `.cue`). Booted as a bare EXE
