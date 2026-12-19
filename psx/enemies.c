@@ -602,9 +602,9 @@ static void hole_feed(Enemy *e, int points)
 
 static void hole_destroy(Enemy *e, int points)
 {
-	if (points)
-		player_add_kill(points);
 	uint32_t c = types[EN_BLACKHOLE].rgb;
+	if (points)
+		player_add_kill(points, e->x, e->y, c);
 	emit(e->x, e->y, 0, 0, 0, F(0.5), F(2.0), 50, 40, c);
 	emit(e->x, e->y, 0, 0, 0, F(0.1), F(0.6), 20, 60, c);
 	grid_push(e->x, e->y, F(50), F(3.5));
@@ -670,7 +670,7 @@ static void enemy_hit(Enemy *e, int how, int hvx, int hvy)
 	}
 
 	if (how == KILL_MISSILE)
-		player_add_kill(types[e->type].score);
+		player_add_kill(types[e->type].score, e->hx, e->hy, types[e->type].rgb);
 
 	explode(e);
 	if (e->type == EN_SNAKE)

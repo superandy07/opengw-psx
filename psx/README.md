@@ -37,13 +37,13 @@ Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 | START | Pause; new game after game over |
 | SELECT | Performance readout on/off |
 
-The sticks only work with a DualShock in analog mode (red LED). A DualShock
-starts in digital mode: press its ANALOG button. While the pad is digital, the
-game shows a reminder at the bottom of the screen.
-
-In DuckStation, set the controller type to **Analog Controller** (the default
-is a digital pad, with no right stick), then press the Analog toggle in game
-or turn on **Force Analog Mode on Reset**.
+The sticks need a DualShock (or DuckStation's Analog Controller) in analog
+mode. Those start in digital mode, so the game switches them to analog
+itself, with the pad's config commands, and locks the ANALOG button. That
+needs its own controller driver: the game reads the pad straight from the
+serial port once a frame, because the BIOS pad driver can't send config
+commands. On a digital-only pad, a line at the bottom of the screen says to
+fire with the face buttons.
 
 ### 3D view
 

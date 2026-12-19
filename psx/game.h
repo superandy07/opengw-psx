@@ -99,7 +99,7 @@ static inline int to_sy(int y) { return (y >> PX_SHIFT) - cam_y; }
 /* Top-down 3D view: the grid is a floor below the play plane, seen in
  * perspective through the GTE. The play plane projects exactly as in 2D. */
 extern int view_3d;
-#define GRID_DEPTH_3D 80
+#define GRID_DEPTH_3D 160   /* grid at 320 / 480 = 0.67 scale */
 void     view_set_3d(int on);
 void     view_begin(void);                        /* once a frame, after cam_x/y */
 uint32_t view_project_pxz(int px, int py, int z);  /* world pixels, depth -> packed xy */
@@ -202,7 +202,7 @@ void player_new_game(void);
 void player_update(const Input *in);
 void player_draw(void);
 void player_kill(void);
-void player_add_kill(int points);
+void player_add_kill(int points, int x, int y, uint32_t rgb);   /* shows the points there */
 int  player_shielded(void);
 int  bomb_active(void);
 

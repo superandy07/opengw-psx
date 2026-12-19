@@ -84,9 +84,89 @@ void player_kill(void)
 	emit(player.x, player.y, 0, 0, 0, F(0.4), F(2.0), 160, 50, RGB(255, 255, 255));
 }
 
-void player_add_kill(int points)
+/* ------------------------------------------------------------------------ */
+/* Point popups (game::showMessageAtLocation): the points a kill earned, at
+ * the kill, for 50 frames, shrinking and fading over the last 25. Drawn as
+ * line digits so they can scale and fade, which the BIOS-style text can't.
+ * Unlike the PC they drift up a little, to read clear of the debris. */
+
+#define MAX_POPUPS  16
+#define POPUP_TIME  50
+
+typedef struct { int x, y, value, timer; uint32_t rgb; } Popup;
+static Popup popups[MAX_POPUPS];
+static int   popup_next;
+
+static void popup_add(int x, int y, int value, uint32_t rgb)
+{
+	Popup *p = &popups[popup_next];        /* oldest goes first when full */
+	popup_next = (popup_next + 1) % MAX_POPUPS;
+	/* Halfway to white, so the digits stand out from the debris, which has
+	 * the enemy's own colour. */
+	uint32_t r = ((rgb & 0xff) + 255) >> 1, g = (((rgb >> 8) & 0xff) + 255) >> 1;
+	uint32_t b = (((rgb >> 16) & 0xff) + 255) >> 1;
+	p->x = x; p->y = y; p->value = value; p->timer = POPUP_TIME; p->rgb = RGB(r, g, b);
+}
+
+static void popups_update(void)
+{
+	for (int i = 0; i < MAX_POPUPS; i++)
+		if (popups[i].timer > 0) {
+			popups[i].timer--;
+			popups[i].y -= F(.06);   /* drift up, clear of the explosion */
+		}
+}
+
+/* Seven-segment digits: a top, b top right, c bottom right, d bottom,
+ * e bottom left, f top left, g middle. */
+static const uint8_t seg_digits[10] = {
+	0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f,
+};
+/* Segment ends on a 0..2 x 0..4 grid (half-units of the cell). */
+static const uint8_t seg_ends[7][4] = {
+	{ 0, 0, 2, 0 }, { 2, 0, 2, 2 }, { 2, 2, 2, 4 }, { 0, 4, 2, 4 },
+	{ 0, 2, 0, 4 }, { 0, 0, 0, 2 }, { 0, 2, 2, 2 },
+};
+
+static void popups_draw(void)
+{
+	for (int i = 0; i < MAX_POPUPS; i++) {
+		const Popup *p = &popups[i];
+		if (p->timer <= 0)
+			continue;
+		int k = imin(256, (p->timer * 512) / POPUP_TIME);   /* 1 until halfway, then down to 0 */
+		uint32_t rgb = rgb_scale(p->rgb, k);
+		int half = (3 * k + 128) >> 8;                       /* cell is 2*half wide, 4*half tall */
+		if (half < 1)
+			half = 1;
+
+		char digits[8];
+		int n = 0;
+		for (int v = p->value; n < 8; v /= 10) {
+			digits[n++] = v % 10;
+			if (v < 10)
+				break;
+		}
+		int sx, sy;
+		project(p->x, p->y, &sx, &sy);
+		int pitch = 3 * half;
+		int x0 = sx + (n * pitch) / 2 - pitch, y0 = sy - 2 * half;   /* rightmost digit */
+		for (int d = 0; d < n; d++, x0 -= pitch) {
+			int segs = seg_digits[(int) digits[d]];
+			for (int g = 0; g < 7; g++)
+				if (segs & (1 << g)) {
+					const uint8_t *e = seg_ends[g];
+					gfx_line(Z_PARTICLES, x0 + e[0] * half, y0 + e[1] * half,
+					         x0 + e[2] * half, y0 + e[3] * half, rgb);
+				}
+		}
+	}
+}
+
+void player_add_kill(int points, int x, int y, uint32_t rgb)
 {
 	int earned = points * player.multiplier;
+	popup_add(x, y, earned, rgb);
 	player.score        += earned;
 	player.bomb_counter += earned;
 	player.life_counter += earned;
@@ -257,6 +337,7 @@ static void player_run(const Input *in)
 
 void player_update(const Input *in)
 {
+	popups_update();
 	switch (player.state) {
 	case ST_SPAWNING: {
 		/* Rez-up: a ring pulling the grid in, growing to 29 units. */
@@ -311,6 +392,7 @@ static void ship_lines(int scale, uint32_t rgb)
 
 void player_draw(void)
 {
+	popups_draw();
 	if (player.state == ST_RUNNING) {
 		ship_lines(PLAYER_SCALE, RGB(255, 255, 255));
 		int shield_on = player.shield >= 60 || (player.shield > 0 && ((player.shield / 6) & 1));

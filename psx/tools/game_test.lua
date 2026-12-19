@@ -58,6 +58,7 @@ local frame = 0
 local press = {}       -- buttons to press briefly: list of names
 local press_left = 0
 local peak = { cpu = 0, enemies = 0 }
+local popup_shot_at = nil
 
 local function pct(lines) return math.floor(lines * 100 / 263) end
 
@@ -126,6 +127,9 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
         PCSX.Profiler.clear()
         PCSX.Profiler.start()
     end
+    -- 20 frames after the score first goes up: the kill's point popup.
+    if s and s.score > 0 and not popup_shot_at then popup_shot_at = frame + 20 end
+    if popup_shot_at == frame then save('00_popup') end
     if shots[frame] then save(shots[frame]) end
     if frame >= QUIT then
         print(string.format('peak (stress phase): cpu=%d%% enemies=%d', pct(peak.cpu), peak.enemies))

@@ -139,7 +139,7 @@ void gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb)
  * projection is exactly the flat 2D one, so they need no GTE work. The grid
  * is a floor GRID_DEPTH_3D further down: through the GTE it comes out smaller
  * and scrolls slower than the play plane, which gives the parallax. */
-#define VIEW_DIST   320    /* with GRID_DEPTH_3D 80, the grid is at 320 / 400 = 0.8 scale */
+#define VIEW_DIST   320
 
 int view_3d;
 static int view_cx, view_cy;      /* look point, world pixels */
