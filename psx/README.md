@@ -47,12 +47,16 @@ fire with the face buttons.
 
 ### 3D view
 
-L2 + □ turns on a 3D view: the arena becomes a plane tilted about 35° away
-from you, seen in perspective. The projection runs on the GTE (the PS1's
-geometry coprocessor), one RTPS per point. Normal play costs about 10% more
-of a frame than the flat view, because more of the far side of the grid is
-in sight. The camera settings are `VIEW_TILT`, `VIEW_DIST` and `VIEW_OFY` in
-gfx.c.
+The game starts in a top-down 3D view; L2 + □ switches to the flat view and
+back. Ships, enemies, bullets, particles and point popups stay on the play
+plane, exactly where they are in the flat view, so play is the same in both.
+The grid is a floor 160 units below them, seen in perspective through the GTE
+(the PS1's geometry coprocessor): it shows at two-thirds size and scrolls
+more slowly than the play plane, which gives a sense of depth. The arena
+reads as a box: the border on the play plane, the grid's edge on the floor,
+and four corner posts between them. It costs about the same as the flat
+view, since only the grid and the box go through the GTE. The settings are
+`GRID_DEPTH_3D` in game.h and `VIEW_DIST` in gfx.c.
 
 Debug keys (hold L2):
 
@@ -63,7 +67,7 @@ Debug keys (hold L2):
 | L2 + ○ | Spawn a snake, a black hole and a repulsor near the ship |
 | L2 + SELECT | Grid glow on/off |
 | L2 + L1 | Grid passes per frame, 1 → 4 |
-| L2 + □ | 3D view on/off |
+| L2 + □ | 3D view on/off (on at start) |
 
 ## Source layout
 

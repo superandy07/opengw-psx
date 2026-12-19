@@ -17,8 +17,9 @@ local outdir = os.getenv('OPENGW_SHOTS') or 'shots'
 local stats_addr = tonumber(os.getenv('OPENGW_STATS_ADDR') or '0')
 -- With -interpreter, OPENGW_PROF=file profiles the stress phase alone.
 local prof_out = os.getenv('OPENGW_PROF')
--- OPENGW_3D=1 turns the 3D view on at frame 30; OPENGW_QUIT=n stops early.
-local view_3d = os.getenv('OPENGW_3D') == '1'
+-- The game starts in the 3D view; OPENGW_FLAT=1 switches to the flat view at
+-- frame 30. OPENGW_QUIT=n stops early.
+local flat_view = os.getenv('OPENGW_FLAT') == '1'
 
 local B = {
     SELECT = 0, START = 3, UP = 4, RIGHT = 5, DOWN = 6, LEFT = 7,
@@ -92,7 +93,7 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
     if s and s.mode == 2 and frame % 120 == 0 then press = { 'START' } end  -- game over: restart
 
     if frame == 250 or frame == 1575 then press = { 'L2', 'CIRCLE' } end  -- snake, black hole, repulsor
-    if view_3d and frame == 30 then press = { 'L2', 'SQUARE' } end       -- 3D view
+    if flat_view and frame == 30 then press = { 'L2', 'SQUARE' } end     -- flat view
     if frame == 1500 then press = { 'L2', 'R2' } end                     -- invincible
     for _, f in ipairs({ 1512, 1524, 1536, 1548, 1560 }) do
         if frame == f then press = { 'L2', 'TRIANGLE' } end              -- index +4

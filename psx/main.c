@@ -15,7 +15,7 @@
  *   L2 + circle    spawn a snake, a black hole and a repulsor nearby
  *   L2 + SELECT    grid glow on/off
  *   L2 + L1        grid passes per frame (1-4)
- *   L2 + square    3D view on/off
+ *   L2 + square    3D view on/off (on at start)
  *
  * Licence: GPL-3.0, same as OpenGW.
  */
@@ -171,6 +171,7 @@ int main(int argc, const char **argv)
 
 	gfx_init();
 	InitGeom();
+	view_set_3d(1);   /* top-down 3D by default; L2 + square for flat */
 	input_init();
 	grid_init();
 	new_game();
