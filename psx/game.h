@@ -215,7 +215,7 @@ enum {
 	EN_NUM_TYPES
 };
 
-enum { KILL_MISSILE, KILL_OTHER };
+enum { KILL_MISSILE, KILL_OTHER, KILL_BOMB };
 
 void enemies_clear(void);
 void enemies_update(void);
@@ -258,3 +258,13 @@ enum { GAME_PLAYING, GAME_PAUSED, GAME_OVER };
 extern int game_mode;
 extern uint32_t frame_count;
 void game_over(void);
+
+/* sound.c: effects on the SPU. IDs (SFX_*) come from sfx_table.h. */
+#include "sfx_table.h"
+enum { LOOP_FIRE, LOOP_THRUST, LOOP_NOISE, LOOP_MAYFLIES, LOOP_HUM, LOOP_REPULSOR, LOOP_COUNT };
+void sound_init(void);
+void sound_update(void);
+void sound_play(int id);
+void sound_play_at(int id, int x);        /* panned by x relative to the ship */
+void sound_loop(int slot, int id, int pitch);   /* id < 0: off; pitch 4.12 */
+void sound_stop_loops(void);

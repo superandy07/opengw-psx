@@ -446,6 +446,15 @@ int enemy_spawn(int type, int x, int y, int wave)
 		e->dy = rnd_signed(F(2));
 		break;
 	}
+
+	static const int8_t spawn_sfx[] = {
+		[EN_WANDERER] = SFX_SPAWN1, [EN_GRUNT] = SFX_SPAWN4, [EN_SPINNER] = SFX_SPAWN2,
+		[EN_TINYSPINNER] = -1, [EN_WEAVER] = SFX_SPAWN3, [EN_MAYFLY] = -1,
+		[EN_SNAKE] = SFX_SPAWN6, [EN_BLACKHOLE] = SFX_SPAWN5, [EN_REPULSOR] = SFX_SPAWN1,
+		[EN_PROTON] = -1,
+	};
+	if (spawn_sfx[type] >= 0)
+		sound_play_at(spawn_sfx[type], e->x);
 	return idx;
 }
 
@@ -603,8 +612,10 @@ static void hole_feed(Enemy *e, int points)
 static void hole_destroy(Enemy *e, int points)
 {
 	uint32_t c = types[EN_BLACKHOLE].rgb;
-	if (points)
+	if (points) {
 		player_add_kill(points, e->x, e->y, c);
+		sound_play_at(SFX_WELL_DEAD, e->x);
+	}
 	emit(e->x, e->y, 0, 0, 0, F(0.5), F(2.0), 50, 40, c);
 	emit(e->x, e->y, 0, 0, 0, F(0.1), F(0.6), 20, 60, c);
 	grid_push(e->x, e->y, F(50), F(3.5));
@@ -619,12 +630,14 @@ static void hole_burst(Enemy *e)
 		int a = rnd() & 4095, d = rnd_fixed(10);
 		enemy_spawn(EN_PROTON, e->x + d * icos(a), e->y + d * isin(a), 0);
 	}
+	sound_play_at(SFX_WELL_EXPLODE, e->x);
 	hole_destroy(e, 0);
 }
 
 /* Shot by a missile (entityBlackHole::hit). */
 static void hole_shot(Enemy *e)
 {
+	sound_play_at(SFX_WELL_HIT, e->x);
 	if (e->a0) {
 		e->a1 = (e->a1 * 4014) >> FX;   /* * .98 */
 		if (e->a1 < F(.7)) {
@@ -671,6 +684,8 @@ static void enemy_hit(Enemy *e, int how, int hvx, int hvy)
 
 	if (how == KILL_MISSILE)
 		player_add_kill(types[e->type].score, e->hx, e->hy, types[e->type].rgb);
+	if (how == KILL_MISSILE || (how == KILL_OTHER && player.state == ST_RUNNING))
+		sound_play_at(SFX_ENEMY_HIT, e->hx);
 
 	explode(e);
 	if (e->type == EN_SNAKE)
@@ -777,7 +792,7 @@ void enemies_bomb(int x, int y, int r_inner, int r_outer)
 			continue;
 		int d2 = dist2(e->x - x, e->y - y);
 		if (d2 > in2 && d2 < out2)
-			enemy_hit(e, KILL_OTHER, 0, 0);
+			enemy_hit(e, KILL_BOMB, 0, 0);
 	}
 }
 
@@ -1294,6 +1309,29 @@ static void hole_gravity(int i)
 	}
 }
 
+/* The looping sounds: black hole hum (faster as it grows, and an alert
+ * when it's about to burst), repulsor charge and the mayfly buzz. */
+static void sounds_update(void)
+{
+	int strength = 0;
+	for (int i = START_BLACKHOLE; i < START_BLACKHOLE + POOL_BLACKHOLE; i++) {
+		const Enemy *h = &enemies[i];
+		if (h->state == ST_RUNNING && h->a0 && h->a1 > strength)
+			strength = h->a1;
+	}
+	if (strength > F(2.2) && (frame_count & 31) == 0)
+		sound_play(SFX_WELL_ALERT);
+	sound_loop(LOOP_HUM, strength ? SFX_WELL_HUM : -1,
+	           clampi(fmul(strength, F(.6)), F(.7), F(1.6)));
+
+	int charging = 0;
+	for (int i = START_REPULSOR; i < START_REPULSOR + POOL_REPULSOR; i++)
+		if (enemies[i].state == ST_RUNNING && enemies[i].a0 == REP_CHARGING)
+			charging = 1;
+	sound_loop(LOOP_REPULSOR, charging ? SFX_REPULSOR : -1, ONE);
+	sound_loop(LOOP_MAYFLIES, enemies_count(EN_MAYFLY) ? SFX_MAYFLIES : -1, ONE);
+}
+
 static void holes_update(void)
 {
 	num_holes = 0;
@@ -1402,6 +1440,7 @@ void enemies_update(void)
 	buckets_build();
 	separate();
 	frags_update();
+	sounds_update();
 }
 
 /* ------------------------------------------------------------------------ */

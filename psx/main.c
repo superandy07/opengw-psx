@@ -43,6 +43,8 @@ void game_over(void)
 {
 	game_mode = GAME_OVER;
 	game_over_timer = 0;
+	sound_stop_loops();
+	sound_play(SFX_PLAYER_DEAD);
 	if (player.score > high_score)
 		high_score = player.score;
 }
@@ -155,10 +157,14 @@ static void handle_buttons(const Input *in)
 		show_perf ^= 1;
 
 	if (in->pressed & PAD_START) {
-		if (game_mode == GAME_PLAYING)
+		if (game_mode == GAME_PLAYING) {
 			game_mode = GAME_PAUSED;
-		else if (game_mode == GAME_PAUSED)
+			sound_stop_loops();
+			sound_play(SFX_MENU);
+		} else if (game_mode == GAME_PAUSED) {
 			game_mode = GAME_PLAYING;
+			sound_play(SFX_MENU);
+		}
 		else if (game_mode == GAME_OVER && game_over_timer > 60)
 			new_game();
 	}
@@ -170,6 +176,7 @@ int main(int argc, const char **argv)
 	(void) argv;
 
 	gfx_init();
+	sound_init();
 	InitGeom();
 	view_set_3d(1);   /* top-down 3D by default; L2 + square for flat */
 	input_init();
@@ -184,6 +191,8 @@ int main(int argc, const char **argv)
 		int t0 = VSync(1);
 		if (game_mode != GAME_PAUSED) {
 			frame_count++;
+			sound_update();
+			sound_loop(LOOP_NOISE, game_mode == GAME_PLAYING ? SFX_NOISE : -1, ONE);
 			if (game_mode == GAME_OVER) {
 				game_over_timer++;
 				Input none = { 0 };

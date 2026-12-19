@@ -53,6 +53,7 @@ static void player_spawn(void)
 	player.shield = SHIELD_TIME;
 	player.vx = player.vy = 0;
 	player.dx = player.dy = 0;
+	sound_play(SFX_SPAWN);
 }
 
 void player_new_game(void)
@@ -80,6 +81,10 @@ void player_kill(void)
 	player.timer = DESTROY_TIME;
 	player.multiplier = 1;
 	player.kills = 0;
+	sound_loop(LOOP_FIRE, -1, ONE);
+	sound_loop(LOOP_THRUST, -1, ONE);
+	if (player.lives > 1)
+		sound_play(SFX_PLAYER_HIT);   /* the last life gets PLAYER_DEAD */
 	grid_push(player.x, player.y, F(30), F(3));
 	emit(player.x, player.y, 0, 0, 0, F(0.4), F(2.0), 160, 50, RGB(255, 255, 255));
 }
@@ -174,15 +179,19 @@ void player_add_kill(int points, int x, int y, uint32_t rgb)
 	if (player.bomb_counter >= 100000) {
 		player.bomb_counter = 0;
 		player.bombs++;
+		sound_play(SFX_EXTRA_BOMB);
 	}
 	if (player.life_counter >= 75000) {
 		player.life_counter = 0;
 		player.lives++;
+		sound_play(SFX_EXTRA_LIFE);
 	}
 	if (++player.kills >= 25) {
 		player.kills = 0;
-		if (player.multiplier <= 5)
+		if (player.multiplier <= 5) {
 			player.multiplier++;
+			sound_play(SFX_MULTIPLIER);
+		}
 	}
 }
 
@@ -236,6 +245,7 @@ static void bullets_update(void)
 			else if (b->y == 0)        ny = ONE;
 			else                       ny = -ONE;
 			emit(b->x, b->y, nx, ny, ONE, F(0.3), F(0.9), 6, 18, RGB(255, 200, 90));
+			sound_play_at(SFX_WALL_HIT, b->x);
 			grid_push(b->x, b->y, F(7), F(1.2));
 			continue;
 		}
@@ -285,12 +295,14 @@ static void player_run(const Input *in)
 		player.bombs--;
 		player.bomb_timer = BOMB_DELAY;
 		start_bomb();
+		sound_play(SFX_BOMB);
 	}
 	if (player.bomb_timer > 0)
 		player.bomb_timer--;
 
 	/* Movement: turn towards the stick, then thrust along the heading. */
 	player.vx = player.vy = 0;
+	sound_loop(LOOP_THRUST, (in->mx || in->my) ? SFX_THRUST : -1, ONE);
 	if (in->mx || in->my) {
 		int tx, ty;
 		vec_unit(in->mx << 6, in->my << 6, &tx, &ty);
@@ -319,7 +331,8 @@ static void player_run(const Input *in)
 	player.dy = (player.dy * 3891) >> FX;
 	arena_clamp(&player.x, &player.y, PLAYER_RADIUS);
 
-	/* Firing */
+	/* Firing: the PC loops the shot sound while the stick is held. */
+	sound_loop(LOOP_FIRE, (in->fx || in->fy) ? SFX_FIRE : -1, ONE);
 	if (in->fx || in->fy) {
 		if (--player.fire_timer <= 0) {
 			player.fire_timer = FIRE_DELAY;
@@ -330,6 +343,8 @@ static void player_run(const Input *in)
 	/* Shield pushes the grid while it's showing. */
 	if (player.shield > 0)
 		player.shield--;
+	if (player.shield == 60)
+		sound_play(SFX_SHIELDS);
 	int shield_on = player.shield >= 60 || (player.shield > 0 && ((player.shield / 6) & 1));
 	if (shield_on)
 		grid_push(player.x, player.y, F(5), F(0.6));

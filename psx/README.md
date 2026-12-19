@@ -23,7 +23,8 @@ original spawner, bombs, scoring, lives and game over.
 | Scoring | Multiplier every 25 kills (up to ×6), extra life every 75,000, extra bomb every 100,000 |
 | Explosions and particles | Line fragments for enemies; up to 512 particles (the PC uses 3000) |
 | Weapon patterns 2 and 3 | Not yet |
-| Sound, attract mode, high scores | Not yet |
+| Sound effects | Ported: 27 effects on the SPU, as on the PC (see below) |
+| Music, attract mode, high scores | Not yet |
 
 Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 
@@ -83,6 +84,43 @@ Debug keys (hold L2):
 | `player.c` | Ship, bullets, bombs, death, respawn, scoring |
 | `enemies.c` | Enemy models and behaviour, collisions, explosion fragments |
 | `spawner.c` | The original spawner and its waves |
+| `sound.c` | Sound effects on the SPU: upload, voices, loops |
+| `sfx.bin`, `sfx_table.h` | The sound bank and its table, made by `tools/make_sfx.py` |
+
+## Sound
+
+`tools/make_sfx.py` turns the PC game's WAV effects (`../sounds`, 44.1 kHz
+16-bit) into one bank in the SPU's own format, ADPCM at 4 bits a sample:
+
+| | Rate | Bitrate | Used for |
+|---|---|---|---|
+| Short, bright sounds | 22,050 Hz | about 100 kbit/s | shots, hits, enemy spawns, pickups |
+| Long rumbles and loops | 11,025 Hz | about 50 kbit/s | bomb, deaths, black hole explosion, hum |
+
+That is in line with what PS1 games used for effects. The whole bank is
+284 KB, in the 508 KB of SPU RAM free after the reserved area (the same
+sounds as 16-bit PCM would be 991 KB). Decoded back, the effects measure
+19–49 dB signal-to-noise against the resampled originals, normal for SPU
+ADPCM.
+
+The bank is linked into the EXE (`sfx_data.s`) and copied into SPU RAM once
+at startup, so nothing streams from the CD and the CPU does no mixing: it
+only writes a few SPU registers when a sound starts or stops. Six voices
+hold the loops (fire, thrust, background noise, mayfly buzz, black hole hum
+that speeds up as the hole grows, repulsor charge); the other 18 play
+one-shots, panned by where the sound happened relative to the ship. A bomb
+can kill dozens of enemies in one frame, so the same sound won't restart
+within 3 frames or take more than 3 voices.
+
+The music loops (`musicloop.wav` and `menumusicloop.wav`, 71 MB between
+them) don't fit in SPU RAM; they would need CD audio or streaming.
+
+To rebuild the bank after changing a WAV or the list in the script (needs
+Python 3, NumPy and ffmpeg):
+
+```bash
+python3 tools/make_sfx.py ../sounds .
+```
 
 ## Building
 

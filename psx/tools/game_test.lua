@@ -20,6 +20,13 @@ local prof_out = os.getenv('OPENGW_PROF')
 -- The game starts in the 3D view; OPENGW_FLAT=1 switches to the flat view at
 -- frame 30. OPENGW_QUIT=n stops early.
 local flat_view = os.getenv('OPENGW_FLAT') == '1'
+-- OPENGW_SOUND_ADDR (the address of sound_stats) adds voice counts to the log.
+local sound_addr = tonumber(os.getenv('OPENGW_SOUND_ADDR') or '0')
+local function sound_stats()
+    if sound_addr == 0 then return '' end
+    local m = ffi.cast('int32_t*', PCSX.getMemPtr() + bit.band(sound_addr, 0x1fffff))
+    return string.format(' voices=%2d peak=%2d sfx=%d', m[0], m[1], m[2])
+end
 
 local B = {
     SELECT = 0, START = 3, UP = 4, RIGHT = 5, DOWN = 6, LEFT = 7,
@@ -117,9 +124,9 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
         end
         if frame % 60 == 0 then
             print(string.format(
-                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d',
+                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d%s',
                 frame, pct(s.cpu), pct(s.gpu), pct(s.update), pct(s.grid),
-                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode))
+                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode, sound_stats()))
         end
     end
 
