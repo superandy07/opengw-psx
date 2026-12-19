@@ -16,8 +16,6 @@ int    bullets_alive;
 #define DESTROY_TIME    40
 #define SHIELD_TIME     250
 #define RESPAWN_WAIT    50
-#define BULLET_SPEED    F(0.7)
-#define FIRE_DELAY      6
 #define BOMB_DELAY      50
 #define START_LIVES     5
 #define START_BOMBS     5
@@ -168,6 +166,8 @@ static void popups_draw(void)
 	}
 }
 
+static void switch_weapons(void);
+
 void player_add_kill(int points, int x, int y, uint32_t rgb)
 {
 	int earned = points * player.multiplier;
@@ -175,7 +175,12 @@ void player_add_kill(int points, int x, int y, uint32_t rgb)
 	player.score        += earned;
 	player.bomb_counter += earned;
 	player.life_counter += earned;
+	player.weapon_counter += earned;
 
+	if (player.weapon_counter >= 10000) {
+		player.weapon_counter = 0;
+		switch_weapons();
+	}
 	if (player.bomb_counter >= 100000) {
 		player.bomb_counter = 0;
 		player.bombs++;
@@ -197,29 +202,120 @@ void player_add_kill(int points, int x, int y, uint32_t rgb)
 
 /* ------------------------------------------------------------------------ */
 
+/* The three weapons (player.cpp firePattern1-3). Each missile starts
+ * `dist` units out from the ship at an angle off the aim, and flies at an
+ * angle off the aim (both as cos/sin, 4.12), plus half the ship's speed. */
+typedef struct {
+	int16_t dist;           /* 4.12 */
+	int16_t pos_c, pos_s;
+	int16_t vel_c, vel_s;
+} Shot;
+
+#define ROT(c, s) (c), (s)
+#define STRAIGHT  ROT(4096, 0)
+
+/* 1: two missiles, 2 units out at +-0.4 rad, flying straight. Every 6 frames. */
+static const Shot pattern1[] = {
+	{ F(2), ROT(3773,  1595), STRAIGHT },
+	{ F(2), ROT(3773, -1595), STRAIGHT },
+};
+/* 2: fast. A pair at +-0.8 rad that opens out by 0.06 rad, then a single
+ * shot straight ahead a frame later; pair, wait 4, single, wait 1... */
+static const Shot pattern2_pair[] = {
+	{ F(.5), ROT(2854,  2938), ROT(4089,  246) },
+	{ F(.5), ROT(2854, -2938), ROT(4089, -246) },
+};
+static const Shot pattern2_single[] = {
+	{ F(.5), STRAIGHT, STRAIGHT },
+};
+/* 3: five-way spread every 7 frames: one straight, two 0.05 rad out,
+ * two 0.09 rad out. */
+static const Shot pattern3[] = {
+	{ F(2), STRAIGHT,         STRAIGHT },
+	{ F(2), ROT(4076,  409),  ROT(4091,  205) },
+	{ F(2), ROT(4076, -409),  ROT(4091, -205) },
+	{ F(1), ROT(4050,  612),  ROT(4079,  368) },
+	{ F(1), ROT(4050, -612),  ROT(4079, -368) },
+};
+
+static const struct {
+	int speed;              /* 4.12 units a frame */
+	int tail;               /* trail length as a multiple of the velocity */
+	int push;               /* grid push: PC attractor strength 10, 20, 30 */
+} weapons[3] = {
+	{ F(.7),  F(2.0),  F(.35) },
+	{ F(1.2), F(1.17), F(.7)  },
+	{ F(.9),  F(1.56), F(1.05) },
+};
+
+/* Fire a whole volley or nothing, as the PC does. */
+static void volley(const Shot *shots, int n, int dx, int dy)
+{
+	Bullet *free[5];
+	int found = 0;
+	for (int i = 0; i < MAX_BULLETS && found < n; i++)
+		if (!bullets[i].alive)
+			free[found++] = &bullets[i];
+	if (found < n)
+		return;
+
+	int speed = weapons[player.weapon].speed;
+	for (int k = 0; k < n; k++) {
+		const Shot *s = &shots[k];
+		Bullet *b = free[k];
+		int ox = dx, oy = dy, vx = dx, vy = dy;
+		rotate2d(&ox, &oy, s->pos_c, s->pos_s);
+		rotate2d(&vx, &vy, s->vel_c, s->vel_s);
+		b->alive = 1;
+		b->type  = player.weapon;
+		b->x  = player.x + fmul(ox, s->dist);
+		b->y  = player.y + fmul(oy, s->dist);
+		b->vx = fmul(vx, speed) + (player.vx >> 1);
+		b->vy = fmul(vy, speed) + (player.vy >> 1);
+		b->dx = b->dy = 0;
+	}
+}
+
 static void fire(int fx, int fy)
 {
+	if (--player.fire_timer > 0)
+		return;
+
 	int dx = fx, dy = fy;
 	vec_unit(dx << 6, dy << 6, &dx, &dy);  /* << 6: keep precision in vec_unit */
 
-	/* Two missiles, spawned 2 units out at +-0.4 rad from the aim. */
-	static const int spread_c = 3773, spread_s = 1595;  /* cos/sin(0.4) */
-	for (int side = -1; side <= 1; side += 2) {
-		Bullet *b = 0;
-		for (int i = 0; i < MAX_BULLETS; i++)
-			if (!bullets[i].alive) { b = &bullets[i]; break; }
-		if (!b)
-			return;
-
-		int ox = dx, oy = dy;
-		rotate2d(&ox, &oy, spread_c, spread_s * side);
-		b->alive = 1;
-		b->x  = player.x + ox * 2;
-		b->y  = player.y + oy * 2;
-		b->vx = fmul(dx, BULLET_SPEED) + (player.vx >> 1);
-		b->vy = fmul(dy, BULLET_SPEED) + (player.vy >> 1);
-		b->dx = b->dy = 0;
+	switch (player.weapon) {
+	case 0:
+		player.fire_timer = 6;
+		volley(pattern1, 2, dx, dy);
+		break;
+	case 1:
+		player.fire_alt ^= 1;
+		if (player.fire_alt) {
+			player.fire_timer = 4;
+			volley(pattern2_pair, 2, dx, dy);
+		} else {
+			player.fire_timer = 1;
+			volley(pattern2_single, 1, dx, dy);
+		}
+		break;
+	default:
+		player.fire_timer = 7;
+		volley(pattern3, 5, dx, dy);
+		break;
 	}
+}
+
+/* Every 10,000 points the weapon may change (player::switchWeapons): the
+ * first change is always to pattern 2, then a coin toss between 2 and 3. */
+static void switch_weapons(void)
+{
+	player.weapon = player.weapon == 0 ? 1 : 1 + (rnd() & 1);
+}
+
+void player_debug_next_weapon(void)
+{
+	player.weapon = (player.weapon + 1) % 3;
 }
 
 static void bullets_update(void)
@@ -250,7 +346,7 @@ static void bullets_update(void)
 			continue;
 		}
 		bullets_alive++;
-		grid_push(b->x, b->y, F(4.5), F(0.35));
+		grid_push(b->x, b->y, F(4.5), weapons[b->type].push);
 	}
 }
 
@@ -331,14 +427,11 @@ static void player_run(const Input *in)
 	player.dy = (player.dy * 3891) >> FX;
 	arena_clamp(&player.x, &player.y, PLAYER_RADIUS);
 
-	/* Firing: the PC loops the shot sound while the stick is held. */
-	sound_loop(LOOP_FIRE, (in->fx || in->fy) ? SFX_FIRE : -1, ONE);
-	if (in->fx || in->fy) {
-		if (--player.fire_timer <= 0) {
-			player.fire_timer = FIRE_DELAY;
-			fire(in->fx, in->fy);
-		}
-	}
+	/* Firing: the PC loops each weapon's shot sound while the stick is held. */
+	static const int8_t fire_sfx[3] = { SFX_FIRE, SFX_FIRE2, SFX_FIRE3 };
+	sound_loop(LOOP_FIRE, (in->fx || in->fy) ? fire_sfx[player.weapon] : -1, ONE);
+	if (in->fx || in->fy)
+		fire(in->fx, in->fy);
 
 	/* Shield pushes the grid while it's showing. */
 	if (player.shield > 0)
@@ -424,7 +517,9 @@ void player_draw(void)
 	for (int i = 0; i < MAX_BULLETS; i++) {
 		const Bullet *b = &bullets[i];
 		if (b->alive)
-			gfx_line_world(Z_BULLETS, b->x, b->y, b->x - b->vx * 2, b->y - b->vy * 2,
+			gfx_line_world(Z_BULLETS, b->x, b->y,
+			               b->x - fmul(b->vx, weapons[b->type].tail),
+			               b->y - fmul(b->vy, weapons[b->type].tail),
 			               RGB(255, 230, 140));
 	}
 

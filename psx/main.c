@@ -31,6 +31,7 @@ struct {
 	uint32_t magic;
 	int32_t frame, cpu, gpu, update, grid, draw;
 	int32_t enemies, particles, lines, index, dropped, score, lives, player_state, mode;
+	int32_t weapon, bullets;
 } perf_stats = { .magic = 0x4f47574f };   /* "OGWO" */
 
 static int game_over_timer;
@@ -152,6 +153,7 @@ static void handle_buttons(const Input *in)
 		if (in->pressed & PAD_SELECT)   grid_glow ^= 1;
 		if (in->pressed & PAD_L1)       grid_passes = (grid_passes % 4) + 1;
 		if (in->pressed & PAD_SQUARE)   view_set_3d(!view_3d);
+		if (in->pressed & PAD_CROSS)    player_debug_next_weapon();
 		return;
 	}
 
@@ -251,6 +253,8 @@ int main(int argc, const char **argv)
 		perf_stats.lives        = player.lives;
 		perf_stats.player_state = player.state;
 		perf_stats.mode         = game_mode;
+		perf_stats.weapon       = player.weapon;
+		perf_stats.bullets      = bullets_alive;
 
 		gfx_flip();
 	}

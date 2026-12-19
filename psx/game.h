@@ -180,6 +180,9 @@ typedef struct {
 	int dx, dy;             /* drift: black holes pull the ship */
 	int shield;             /* frames of shield left */
 	int fire_timer, bomb_timer;
+	int weapon;             /* 0-2: firing pattern (player.cpp firePattern1-3) */
+	int weapon_counter;     /* points towards the next weapon change */
+	int fire_alt;           /* pattern 2 alternates pairs and singles */
 	int lives, bombs;
 	int score, multiplier, kills;
 	int life_counter, bomb_counter;
@@ -189,11 +192,12 @@ typedef struct {
 
 extern Player player;
 
-#define MAX_BULLETS 96
+#define MAX_BULLETS 128          /* pattern 3 keeps ~100 in the air */
 typedef struct {
 	int x, y, vx, vy;
 	int dx, dy;             /* drift: repulsor shields push bullets aside */
 	int alive;
+	int type;               /* the weapon that fired it */
 } Bullet;
 extern Bullet bullets[MAX_BULLETS];
 extern int bullets_alive;
@@ -203,6 +207,7 @@ void player_update(const Input *in);
 void player_draw(void);
 void player_kill(void);
 void player_add_kill(int points, int x, int y, uint32_t rgb);   /* shows the points there */
+void player_debug_next_weapon(void);
 int  player_shielded(void);
 int  bomb_active(void);
 

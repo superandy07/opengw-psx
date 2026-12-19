@@ -19,6 +19,8 @@ import numpy as np
 # name, wav, rate (Hz), loop, volume (0..1, the PC game's mix levels)
 SOUNDS = [
     ("FIRE",        "playerfire1",          22050, True,  0.55),
+    ("FIRE2",       "playerfire2",          22050, True,  0.30),
+    ("FIRE3",       "playerfire3",          22050, True,  0.50),
     ("THRUST",      "playerthrust",         11025, True,  0.20),
     ("SPAWN",       "playerspawn",          11025, False, 0.80),
     ("PLAYER_HIT",  "playerhit",            22050, False, 0.50),

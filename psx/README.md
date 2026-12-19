@@ -13,7 +13,7 @@ original spawner, bombs, scoring, lives and game over.
 | Part | Status |
 |---|---|
 | Spring grid | Ported. Only the 34×23 points the PC version draws are simulated, in fixed point |
-| Player ship, two-stream fire, bombs | Ported (weapon pattern 1 only) |
+| Player ship, bombs | Ported |
 | Grunt, wanderer, weaver, spinner, tiny spinner, mayfly | Ported, models and behaviour from the PC sources |
 | Snake | Ported. The 23-segment tail follows a history of the head's positions; the tail is deadly to touch and soaks up bullets |
 | Black hole | Ported. Shoot it once to wake it; then it pulls in enemies, particles, the grid, the ship and passing bullets, and grows as it feeds. Shoot it down for its points, or it bursts into protons |
@@ -22,8 +22,8 @@ original spawner, bombs, scoring, lives and game over.
 | Spawner | Ported: difficulty curve, random spawns, swarm and rush waves for every type |
 | Scoring | Multiplier every 25 kills (up to ×6), extra life every 75,000, extra bomb every 100,000 |
 | Explosions and particles | Line fragments for enemies; up to 512 particles (the PC uses 3000) |
-| Weapon patterns 2 and 3 | Not yet |
-| Sound effects | Ported: 27 effects on the SPU, as on the PC (see below) |
+| Weapons | All three patterns. Every 10,000 points the weapon may change: the first change is always to pattern 2, then pattern 2 or 3 at random. You keep it when you lose a life; a new game starts on pattern 1 |
+| Sound effects | Ported: 29 effects on the SPU, as on the PC (see below) |
 | Music | Ported: the PC's two loops as CD audio tracks |
 | Attract mode, high scores | Not yet |
 
@@ -46,6 +46,20 @@ needs its own controller driver: the game reads the pad straight from the
 serial port once a frame, because the BIOS pad driver can't send config
 commands. On a digital-only pad, a line at the bottom of the screen says to
 fire with the face buttons.
+
+### Weapons
+
+The three firing patterns from the PC game (`player.cpp`, `firePattern1-3`):
+
+| Pattern | Volley | Rate | Missile speed |
+|---|---|---|---|
+| 1 | Two parallel streams | every 6 frames | 0.7 units a frame |
+| 2 | A pair angled out ±0.8 rad, then one shot straight ahead | pair and single every 5 frames | 1.2 |
+| 3 | Five-way spread | every 7 frames | 0.9 |
+
+Pattern 3 keeps about 100 missiles in the air, so the bullet pool went up
+from 96 to 128. Faster missiles push the grid harder, as on the PC, and
+each pattern has its own looping shot sound.
 
 ### 3D view
 
@@ -70,6 +84,7 @@ Debug keys (hold L2):
 | L2 + SELECT | Grid glow on/off |
 | L2 + L1 | Grid passes per frame, 1 → 4 |
 | L2 + □ | 3D view on/off (on at start) |
+| L2 + ✕ | Next weapon pattern (1 → 2 → 3) |
 
 ## Source layout
 
@@ -99,8 +114,8 @@ Debug keys (hold L2):
 | Long rumbles and loops | 11,025 Hz | about 50 kbit/s | bomb, deaths, black hole explosion, hum |
 
 That is in line with what PS1 games used for effects. The whole bank is
-284 KB, in the 508 KB of SPU RAM free after the reserved area (the same
-sounds as 16-bit PCM would be 991 KB). Decoded back, the effects measure
+288 KB, in the 508 KB of SPU RAM free after the reserved area (the same
+sounds as 16-bit PCM would be 1,002 KB). Decoded back, the effects measure
 19–49 dB signal-to-noise against the resampled originals, normal for SPU
 ADPCM.
 

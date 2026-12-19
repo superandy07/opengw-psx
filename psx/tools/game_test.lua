@@ -20,6 +20,8 @@ local prof_out = os.getenv('OPENGW_PROF')
 -- The game starts in the 3D view; OPENGW_FLAT=1 switches to the flat view at
 -- frame 30. OPENGW_QUIT=n stops early.
 local flat_view = os.getenv('OPENGW_FLAT') == '1'
+-- OPENGW_WEAPON=2 or 3 starts on that weapon (L2 + cross steps through them).
+local start_weapon = tonumber(os.getenv('OPENGW_WEAPON') or '1')
 -- OPENGW_SOUND_ADDR (the address of sound_stats) adds voice counts to the log.
 local sound_addr = tonumber(os.getenv('OPENGW_SOUND_ADDR') or '0')
 -- OPENGW_MUSIC_ADDR (music_stats) adds the CD audio state.
@@ -44,7 +46,8 @@ local B = {
 local pad = PCSX.SIO0.slots[1].pads[1]
 
 local FIELDS = { 'magic', 'frame', 'cpu', 'gpu', 'update', 'grid', 'draw', 'enemies',
-                 'particles', 'lines', 'index', 'dropped', 'score', 'lives', 'player_state', 'mode' }
+                 'particles', 'lines', 'index', 'dropped', 'score', 'lives', 'player_state', 'mode',
+                 'weapon', 'bullets' }
 
 local function stats()
     if stats_addr == 0 then return nil end
@@ -98,7 +101,8 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
 
     -- Movement and aim change on different periods so the paths vary.
     -- No other buttons around the debug presses, so each press is a clean edge.
-    if frame > 60 and not (frame >= 1490 and frame < 1590) and not (frame >= 240 and frame < 262) then
+    if frame > 60 and not (frame >= 1490 and frame < 1590) and not (frame >= 240 and frame < 262)
+       and not (frame >= 195 and frame < 230) then
         for _, b in ipairs(MOVES[(math.floor(frame / 90) % 8) + 1]) do held[#held + 1] = b end
         for _, b in ipairs(AIMS[(math.floor(frame / 37) % 8) + 1]) do held[#held + 1] = b end
     end
@@ -110,6 +114,8 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
 
     if frame == 250 or frame == 1575 then press = { 'L2', 'CIRCLE' } end  -- snake, black hole, repulsor
     if flat_view and frame == 30 then press = { 'L2', 'SQUARE' } end     -- flat view
+    if frame == 205 and start_weapon >= 2 then press = { 'L2', 'CROSS' } end  -- next weapon
+    if frame == 217 and start_weapon >= 3 then press = { 'L2', 'CROSS' } end
     if frame == 1500 then press = { 'L2', 'R2' } end                     -- invincible
     for _, f in ipairs({ 1512, 1524, 1536, 1548, 1560 }) do
         if frame == f then press = { 'L2', 'TRIANGLE' } end              -- index +4
@@ -133,9 +139,9 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
         end
         if frame % 60 == 0 then
             print(string.format(
-                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d%s',
+                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d wpn=%d bul=%3d%s',
                 frame, pct(s.cpu), pct(s.gpu), pct(s.update), pct(s.grid),
-                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode, sound_stats()))
+                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode, s.weapon + 1, s.bullets, sound_stats()))
         end
     end
 
