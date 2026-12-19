@@ -17,9 +17,11 @@ local outdir = os.getenv('OPENGW_SHOTS') or 'shots'
 local stats_addr = tonumber(os.getenv('OPENGW_STATS_ADDR') or '0')
 -- With -interpreter, OPENGW_PROF=file profiles the stress phase alone.
 local prof_out = os.getenv('OPENGW_PROF')
--- The game starts in the 3D view; OPENGW_FLAT=1 switches to the flat view at
--- frame 30. OPENGW_QUIT=n stops early.
-local flat_view = os.getenv('OPENGW_FLAT') == '1'
+-- The game starts in the tilted 3D view; OPENGW_VIEW=top or flat switches
+-- view at frames 229-241 (OPENGW_FLAT=1 = flat). OPENGW_QUIT=n stops early.
+local view = os.getenv('OPENGW_VIEW') or 'tilt'
+if os.getenv('OPENGW_FLAT') == '1' then view = 'flat' end
+local view_presses = ({ tilt = 0, top = 1, flat = 2 })[view] or 0
 -- OPENGW_WEAPON=2 or 3 starts on that weapon (L2 + cross steps through them).
 local start_weapon = tonumber(os.getenv('OPENGW_WEAPON') or '1')
 -- OPENGW_SOUND_ADDR (the address of sound_stats) adds voice counts to the log.
@@ -102,7 +104,7 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
     -- Movement and aim change on different periods so the paths vary.
     -- No other buttons around the debug presses, so each press is a clean edge.
     if frame > 60 and not (frame >= 1490 and frame < 1590) and not (frame >= 240 and frame < 262)
-       and not (frame >= 195 and frame < 230) then
+       and not (frame >= 195 and frame < 248) then
         for _, b in ipairs(MOVES[(math.floor(frame / 90) % 8) + 1]) do held[#held + 1] = b end
         for _, b in ipairs(AIMS[(math.floor(frame / 37) % 8) + 1]) do held[#held + 1] = b end
     end
@@ -113,7 +115,9 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
     if s and s.mode == 2 and frame % 120 == 0 then press = { 'START' } end  -- game over: restart
 
     if frame == 250 or frame == 1575 then press = { 'L2', 'CIRCLE' } end  -- snake, black hole, repulsor
-    if flat_view and frame == 30 then press = { 'L2', 'SQUARE' } end     -- flat view
+    -- L2 + square: tilted -> top-down -> flat
+    if frame == 229 and view_presses >= 1 then press = { 'L2', 'SQUARE' } end
+    if frame == 241 and view_presses >= 2 then press = { 'L2', 'SQUARE' } end
     if frame == 205 and start_weapon >= 2 then press = { 'L2', 'CROSS' } end  -- next weapon
     if frame == 217 and start_weapon >= 3 then press = { 'L2', 'CROSS' } end
     if frame == 1500 then press = { 'L2', 'R2' } end                     -- invincible

@@ -480,6 +480,24 @@ void player_update(const Input *in)
 
 /* ------------------------------------------------------------------------ */
 
+static const uint8_t ship_strips[] = { 9, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0 };
+static const uint8_t ship_edges[8][2] = { {0, 1}, {1, 2}, {2, 3}, {3, 4},
+                                          {4, 5}, {5, 6}, {6, 7}, {7, 0} };
+
+/* In a 3D view the ship is a solid, 8 world pixels tall, without a cap:
+ * its outline is concave. */
+static void ship_solid(int scale, uint32_t rgb)
+{
+	int wx[8], wy[8];
+	for (int i = 0; i < 8; i++) {
+		int mx = fmul(ship_model[i][0], scale);
+		int my = fmul(ship_model[i][1], scale);
+		wx[i] = player.x + ((my * player.hx - mx * player.hy) >> FX);
+		wy[i] = player.y + ((my * player.hy + mx * player.hx) >> FX);
+	}
+	gfx_solid(Z_SHIP, 8, wx, wy, ship_strips, ship_edges, 8, player.x, player.y, -8, rgb);
+}
+
 static void ship_lines(int scale, uint32_t rgb)
 {
 	int sx[8], sy[8];
@@ -502,7 +520,10 @@ void player_draw(void)
 {
 	popups_draw();
 	if (player.state == ST_RUNNING) {
-		ship_lines(PLAYER_SCALE, RGB(255, 255, 255));
+		if (view_3d)
+			ship_solid(PLAYER_SCALE, RGB(255, 255, 255));
+		else
+			ship_lines(PLAYER_SCALE, RGB(255, 255, 255));
 		int shield_on = player.shield >= 60 || (player.shield > 0 && ((player.shield / 6) & 1));
 		if (shield_on || player.invincible)
 			gfx_circle(Z_SHIP, player.x, player.y, F(3.2), RGB(60, 110, 160), 32);

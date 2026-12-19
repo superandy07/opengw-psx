@@ -134,6 +134,10 @@ static void hud_draw(void)
 
 static void border_draw(void)
 {
+	if (view_tilt) {                 /* lit walls round the floor */
+		view_draw_well(RGB(130, 130, 255));
+		return;
+	}
 	uint32_t c = RGB(200, 200, 255);
 	gfx_line_world(Z_BORDER, 0, 0, ARENA_WF, 0, c);
 	gfx_line_world(Z_BORDER, ARENA_WF, 0, ARENA_WF, ARENA_HF, c);
@@ -152,7 +156,7 @@ static void handle_buttons(const Input *in)
 		if (in->pressed & PAD_CIRCLE)   enemies_debug_spawn_specials();
 		if (in->pressed & PAD_SELECT)   grid_glow ^= 1;
 		if (in->pressed & PAD_L1)       grid_passes = (grid_passes % 4) + 1;
-		if (in->pressed & PAD_SQUARE)   view_set_3d(!view_3d);
+		if (in->pressed & PAD_SQUARE)   view_set_3d((view_3d + 2) % 3);   /* tilted, top-down, flat */
 		if (in->pressed & PAD_CROSS)    player_debug_next_weapon();
 		return;
 	}
@@ -185,7 +189,7 @@ int main(int argc, const char **argv)
 	sound_init();
 	music_init();
 	InitGeom();
-	view_set_3d(1);   /* top-down 3D by default; L2 + square for flat */
+	view_set_3d(VIEW_TILT);   /* L2 + square: top-down, then flat */
 	input_init();
 	grid_init();
 	new_game();

@@ -61,18 +61,46 @@ Pattern 3 keeps about 100 missiles in the air, so the bullet pool went up
 from 96 to 128. Faster missiles push the grid harder, as on the PC, and
 each pattern has its own looping shot sound.
 
-### 3D view
+### Views
 
-The game starts in a top-down 3D view; L2 + □ switches to the flat view and
-back. Ships, enemies, bullets, particles and point popups stay on the play
-plane, exactly where they are in the flat view, so play is the same in both.
-The grid is a floor 160 units below them, seen in perspective through the GTE
-(the PS1's geometry coprocessor): it shows at two-thirds size and scrolls
-more slowly than the play plane, which gives a sense of depth. The arena
-reads as a box: the border on the play plane, the grid's edge on the floor,
-and four corner posts between them. It costs about the same as the flat
-view, since only the grid and the box go through the GTE. The settings are
-`GRID_DEPTH_3D` in game.h and `VIEW_DIST` in gfx.c.
+L2 + □ steps through three views: tilted 3D (the default), top-down 3D and
+flat.
+
+**Tilted 3D** takes its look from the VR training missions in Metal Gear
+Solid: solid shapes standing on a glowing grid floor, lit from within, with
+bright edges.
+
+- The camera leans back 40 degrees from straight down, 1.3 times closer than
+  the flat view, so the far side of the arena is at the top of the screen.
+  Everything goes through the GTE (the PS1's geometry coprocessor).
+- Each enemy's line model is raised into a solid about 1.5 times its scale
+  tall. Every edge becomes a translucent wall, bright along the top and
+  fading to the floor, a dim cap fans in to the centre, and the edges are
+  drawn over it as lines: full colour along the top, dimmer at the base and
+  up the corners. The ship is the same without a cap (its outline is
+  concave), black holes are glowing tubes, and snake tails are low solids.
+  Spawn ghosts, fragments, bullets and particles stay as lines.
+- Everything is blended additively, so faces need no depth sorting.
+- The grid is the floor the shapes stand on, and lit walls ring the arena.
+- **Light pulses:** each 7 units the ship moves, a ring of light leaves
+  from under it and runs out along the grid lines, fading out by 36 units.
+  The grid points the ring passes over light up and the GPU's gouraud
+  shading carries the light along the lines between them.
+- While the game sheds load, the solids drop their faces and keep their
+  top edges.
+
+**Top-down 3D:** ships, enemies, bullets, particles and point popups stay on
+the play plane, exactly where they are in the flat view, and the shapes are
+solids seen from above. The grid is a floor 160 units below them, in
+perspective: it shows at two-thirds size and scrolls more slowly than the
+play plane, which gives a sense of depth. The arena reads as a box: the
+border on the play plane, the grid's edge on the floor, and four corner
+posts between them.
+
+**Flat** is the original 2D view.
+
+The settings are `GRID_DEPTH_3D` and `WALL_HEIGHT` in game.h, `VIEW_DIST`
+and `TILT_*` in gfx.c, and `PULSE_*` in grid.c.
 
 Debug keys (hold L2):
 
@@ -83,7 +111,7 @@ Debug keys (hold L2):
 | L2 + ○ | Spawn a snake, a black hole and a repulsor near the ship |
 | L2 + SELECT | Grid glow on/off |
 | L2 + L1 | Grid passes per frame, 1 → 4 |
-| L2 + □ | 3D view on/off (on at start) |
+| L2 + □ | View: tilted 3D (at start) → top-down 3D → flat |
 | L2 + ✕ | Next weapon pattern (1 → 2 → 3) |
 
 ## Source layout

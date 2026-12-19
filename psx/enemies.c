@@ -1446,7 +1446,8 @@ void enemies_update(void)
 /* ------------------------------------------------------------------------ */
 /* Drawing                                                                  */
 
-static void draw_pose(const Pose *p, uint32_t rgb)
+/* height > 0 in a 3D view: a solid that many world pixels tall. */
+static void draw_pose_h(const Pose *p, uint32_t rgb, int height)
 {
 	const Model *m = p->m;
 	int c = fcos(p->angle), s = fsin(p->angle);
@@ -1457,6 +1458,25 @@ static void draw_pose(const Pose *p, uint32_t rgb)
 		int t = m00; m00 = m01; m01 = t;
 		t = m10; m10 = m11; m11 = t;
 	}
+	if (view_tilt || (view_3d && height > 0)) {
+		int wx[16], wy[16];
+		for (int i = 0; i < m->nverts; i++) {
+			int lx = m->v[i][0], ly = m->v[i][1];
+			wx[i] = p->x + ((lx * m00 + ly * m01) >> FX);
+			wy[i] = p->y + ((lx * m10 + ly * m11) >> FX);
+		}
+		if (view_3d && height > 0) {
+			gfx_solid(Z_ENEMIES, m->nverts, wx, wy, m->strips, m->e, m->nedges,
+			          p->x, p->y, height, rgb);
+		} else {
+			uint32_t xy[16];
+			for (int i = 0; i < m->nverts; i++)
+				xy[i] = project_z(wx[i], wy[i], 0);
+			gfx_strips(Z_ENEMIES, xy, m->strips, rgb);
+		}
+		return;
+	}
+
 	int ox = to_sx(p->x), oy = to_sy(p->y);
 	uint32_t xy[14];
 	for (int i = 0; i < m->nverts; i++) {
@@ -1468,14 +1488,20 @@ static void draw_pose(const Pose *p, uint32_t rgb)
 	gfx_strips(Z_ENEMIES, xy, m->strips, rgb);
 }
 
+static void draw_pose(const Pose *p, uint32_t rgb) { draw_pose_h(p, rgb, 0); }
+
+/* Solids stand about 1.5 times their model scale tall. Spawn ghosts (any
+ * other scale) stay as outlines. */
 static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
 {
 	Pose p = enemy_pose(e);
 	if (scale_mul != ONE) {
 		p.sx = fmul(p.sx, scale_mul);
 		p.sy = fmul(p.sy, scale_mul);
+		draw_pose(&p, rgb);
+		return;
 	}
-	draw_pose(&p, rgb);
+	draw_pose_h(&p, rgb, (imax(p.sx, p.sy) * 3) >> (PX_SHIFT + 1));
 }
 
 /* Snake tail. p: 0..256 spawn progress (segments grow sideways), 256 when
@@ -1495,7 +1521,7 @@ static void draw_tail(const Enemy *e, int p, uint32_t rgb)
 			continue;
 		Pose ps = { &m_segment, t->sx[i], t->sy[i], t->sa[i],
 		            (seg_width[i] * p) >> 8, SEG_HEIGHT, 0 };
-		draw_pose(&ps, rgb);
+		draw_pose_h(&ps, rgb, 4);
 	}
 }
 
@@ -1505,7 +1531,10 @@ static void draw_hole(const Enemy *e, int scale, uint32_t rgb)
 	if (r < F(.3))
 		return;
 	int segs = clampi((r >> FX) * 4 + 12, 12, 48);
-	gfx_circle(Z_ENEMIES, e->x, e->y, r, rgb, segs);
+	if (view_3d && scale == F(1))
+		gfx_cylinder(Z_ENEMIES, e->x, e->y, r, 10, rgb, imin(segs, 24));
+	else
+		gfx_circle(Z_ENEMIES, e->x, e->y, r, rgb, segs);
 }
 
 static void draw_blackhole(const Enemy *e, int spawn_p)

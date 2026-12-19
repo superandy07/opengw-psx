@@ -26,7 +26,9 @@ static GridPoint grid[GH][GW];
 /* Projected grid, packed the way the GPU wants it: xy = (y << 16) | x,
  * rgb = 0x00BBGGRR. Filled by grid_project(), read by grid_draw(). */
 static uint32_t gxy[GH][GW];
-static uint32_t grgb[GH][GW];
+static uint32_t gbase[GH][GW];          /* colour by energy */
+static uint32_t grgb[GH][GW];           /* the same plus light pulses */
+static uint32_t (*gcol)[GW] = gbase;    /* what grid_draw() sends */
 
 /* PC constants: q = 12, damping = 1.5, dt = 0.3
  *   vel += (avg - pos) * q * dt   -> * 3.6
@@ -247,7 +249,7 @@ static int vis_x0, vis_x1, vis_y0, vis_y1;
 static void grid_visible(void)
 {
 	int l, r, top, bottom;
-	view_extent(view_3d ? GRID_DEPTH_3D : 0, &l, &r, &top, &bottom);
+	view_extent(view_3d ? grid_depth() : 0, &l, &r, &top, &bottom);
 	vis_x0 = imax(0,      l / GRID_CELL_PX - 1);
 	vis_x1 = imin(GW - 1, r / GRID_CELL_PX + 2);
 	vis_y0 = imax(0,      top / GRID_CELL_PX - 1);
@@ -276,8 +278,9 @@ __attribute__((noinline)) static void grid_project(void)
 		const GridPoint *p = &grid[y][vis_x0];
 		uint32_t *xy = &gxy[y][vis_x0];
 		if (view_3d) {
+			int depth = grid_depth();
 			for (int x = vis_x0; x <= vis_x1; x++, p++)
-				*xy++ = view_project_pxz(p->x >> PX_SHIFT, p->y >> PX_SHIFT, GRID_DEPTH_3D);
+				*xy++ = view_project_pxz(p->x >> PX_SHIFT, p->y >> PX_SHIFT, depth);
 		} else {
 			for (int x = vis_x0; x <= vis_x1; x++, p++) {
 				int sx = (p->x >> PX_SHIFT) - cam_x;
@@ -288,7 +291,7 @@ __attribute__((noinline)) static void grid_project(void)
 
 		int x0 = vis_x0 + ((vis_x0 + y + parity) & 1);
 		p = &grid[y][x0];
-		uint32_t *rgb = &grgb[y][x0];
+		uint32_t *rgb = &gbase[y][x0];
 		int rest_x = x0 * GSTEP * ONE;
 		int rest_y = y * GSTEP * ONE;
 		for (int x = x0; x <= vis_x1; x += 2, p += 2, rgb += 2, rest_x += 2 * GSTEP * ONE) {
@@ -296,6 +299,92 @@ __attribute__((noinline)) static void grid_project(void)
 			      + ((iabs(p->x - rest_x) + iabs(p->y - rest_y)) >> 8);
 			*rgb = energy_rgb[imin(e, ENERGY_MAX)];
 		}
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Light pulses: as the ship moves, rings of light leave from under it and
+ * run out along the grid lines, fading as they spread. Each grid point the
+ * ring passes over lights up, and the GPU's gouraud shading carries the
+ * light along the lines between points. */
+#define MAX_PULSES   4
+#define PULSE_EVERY  F(7)       /* a new pulse each 7 units the ship moves */
+#define PULSE_SPEED  F(1.1)     /* units a frame */
+#define PULSE_RANGE  F(36)
+#define PULSE_BAND   F(3.5)     /* half width of the lit ring */
+
+typedef struct { int x, y, r, active; } Pulse;
+static Pulse pulses[MAX_PULSES];
+static int   pulse_travel, last_px, last_py;
+
+static void pulses_update(void)
+{
+	int moved = 0;
+	if (player.state == ST_RUNNING) {
+		moved = approx_len((player.x - last_px) >> 6, (player.y - last_py) >> 6) << 6;
+		if (moved > F(3))
+			moved = 0;              /* respawned or teleported: no pulse */
+	}
+	last_px = player.x;
+	last_py = player.y;
+	pulse_travel += moved;
+	if (pulse_travel >= PULSE_EVERY) {
+		pulse_travel = 0;
+		for (int i = 0; i < MAX_PULSES; i++)
+			if (!pulses[i].active) {
+				pulses[i] = (Pulse) { player.x, player.y, 0, 1 };
+				break;
+			}
+	}
+	for (int i = 0; i < MAX_PULSES; i++)
+		if (pulses[i].active && (pulses[i].r += PULSE_SPEED) > PULSE_RANGE)
+			pulses[i].active = 0;
+}
+
+static inline uint32_t add_light(uint32_t c, int k)   /* k: 0..256 */
+{
+	int r = (c & 0xff) + ((k * 110) >> 8);
+	int g = ((c >> 8) & 0xff) + ((k * 190) >> 8);
+	int b = ((c >> 16) & 0xff) + ((k * 210) >> 8);
+	return RGB(imin(r, 255), imin(g, 255), imin(b, 255));
+}
+
+/* grgb = gbase plus the pulses, over the visible points. */
+static void pulses_apply(void)
+{
+	int any = 0;
+	for (int i = 0; i < MAX_PULSES; i++)
+		any |= pulses[i].active;
+	if (!any) {
+		gcol = gbase;
+		return;
+	}
+	gcol = grgb;
+	for (int y = vis_y0; y <= vis_y1; y++)
+		for (int x = vis_x0; x <= vis_x1; x++)
+			grgb[y][x] = gbase[y][x];
+
+	for (int i = 0; i < MAX_PULSES; i++) {
+		const Pulse *pl = &pulses[i];
+		if (!pl->active)
+			continue;
+		/* Brightest leaving the ship, gone at the end of its range. */
+		int fade = 256 - (pl->r * 256) / PULSE_RANGE;
+		int reach = pl->r + PULSE_BAND;
+		int gx0 = imax(vis_x0, (pl->x - reach) / (GSTEP * ONE));
+		int gx1 = imin(vis_x1, (pl->x + reach) / (GSTEP * ONE) + 1);
+		int gy0 = imax(vis_y0, (pl->y - reach) / (GSTEP * ONE));
+		int gy1 = imin(vis_y1, (pl->y + reach) / (GSTEP * ONE) + 1);
+		for (int y = gy0; y <= gy1; y++)
+			for (int x = gx0; x <= gx1; x++) {
+				const GridPoint *p = &grid[y][x];
+				int d = approx_len((p->x - pl->x) >> 6, (p->y - pl->y) >> 6) << 6;
+				int off = iabs(d - pl->r);
+				if (off >= PULSE_BAND)
+					continue;
+				int k = (fade * (PULSE_BAND - off)) / PULSE_BAND;
+				grgb[y][x] = add_light(grgb[y][x], k);
+			}
 	}
 }
 
@@ -337,14 +426,14 @@ void grid_draw(void)
 	 * columns. Points are never far enough off screen for the add to carry
 	 * between the packed x and y halves in a way that matters. */
 	for (int y = y0; y <= y1; y++) {
-		grid_polyline(&gxy[y][x0], &grgb[y][x0], 1, x1 - x0 + 1, 0, 0);
+		grid_polyline(&gxy[y][x0], &gcol[y][x0], 1, x1 - x0 + 1, 0, 0);
 		if (grid_glow && !shed_load)
-			grid_polyline(&gxy[y][x0], &grgb[y][x0], 1, x1 - x0 + 1, 0x10000, 1);
+			grid_polyline(&gxy[y][x0], &gcol[y][x0], 1, x1 - x0 + 1, 0x10000, 1);
 	}
 	for (int x = x0; x <= x1; x++) {
-		grid_polyline(&gxy[y0][x], &grgb[y0][x], GW, y1 - y0 + 1, 0, 0);
+		grid_polyline(&gxy[y0][x], &gcol[y0][x], GW, y1 - y0 + 1, 0, 0);
 		if (grid_glow && !shed_load)
-			grid_polyline(&gxy[y0][x], &grgb[y0][x], GW, y1 - y0 + 1, 1, 1);
+			grid_polyline(&gxy[y0][x], &gcol[y0][x], GW, y1 - y0 + 1, 1, 1);
 	}
 }
 
@@ -358,4 +447,6 @@ void grid_update(void)
 	grid_apply_attractors();
 	grid_step();
 	grid_project();
+	pulses_update();
+	pulses_apply();
 }
