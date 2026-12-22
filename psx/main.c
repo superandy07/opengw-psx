@@ -166,6 +166,31 @@ static void handle_buttons(const Input *in)
 	}
 }
 
+/* Keep the ship in view, and stop short of showing much outside the arena.
+ *
+ * The tilted view is zoomed in and in perspective, so it sees less of the
+ * arena than SCREEN_W x SCREEN_H, least of all near the bottom of the
+ * screen. These are the closest its look point gets to each edge, in world
+ * pixels: a ship against the wall is then at least 20 pixels in from the
+ * sides of the screen, below the score, and above the bottom line of text. */
+#define TILT_EDGE_X   100
+#define TILT_EDGE_TOP 108
+#define TILT_EDGE_BOT 80
+
+static void camera_follow(void)
+{
+	int x = player.x >> PX_SHIFT, y = player.y >> PX_SHIFT;
+	if (view_tilt) {
+		x = clampi(x, TILT_EDGE_X, ARENA_WPX - TILT_EDGE_X);
+		y = clampi(y, TILT_EDGE_TOP, ARENA_HPX - TILT_EDGE_BOT);
+	} else {
+		x = clampi(x, SCREEN_W / 2 - CAM_MARGIN, ARENA_WPX + CAM_MARGIN - SCREEN_W / 2);
+		y = clampi(y, SCREEN_H / 2 - CAM_MARGIN, ARENA_HPX + CAM_MARGIN - SCREEN_H / 2);
+	}
+	cam_x = x - SCREEN_W / 2;
+	cam_y = y - SCREEN_H / 2;
+}
+
 int main(int argc, const char **argv)
 {
 	(void) argc;
@@ -185,11 +210,11 @@ int main(int argc, const char **argv)
 		input_read(&in);
 		handle_buttons(&in);
 		music_update();
+		sound_update();   /* paused too: effects finish, and the unpause sound can start */
 
 		int t0 = VSync(1);
 		if (game_mode != GAME_PAUSED) {
 			frame_count++;
-			sound_update();
 			sound_loop(LOOP_NOISE, game_mode == GAME_PLAYING ? SFX_NOISE : -1, ONE);
 			if (game_mode == GAME_OVER) {
 				game_over_timer++;
@@ -204,10 +229,7 @@ int main(int argc, const char **argv)
 			enemies_player_collide();
 			particles_update();
 
-			cam_x = clampi((player.x >> PX_SHIFT) - SCREEN_W / 2,
-			               -CAM_MARGIN, ARENA_WPX + CAM_MARGIN - SCREEN_W);
-			cam_y = clampi((player.y >> PX_SHIFT) - SCREEN_H / 2,
-			               -CAM_MARGIN, ARENA_HPX + CAM_MARGIN - SCREEN_H);
+			camera_follow();
 		}
 		view_begin();
 		int t1 = VSync(1);
