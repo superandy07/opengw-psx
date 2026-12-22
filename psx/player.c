@@ -346,7 +346,11 @@ static void bullets_update(void)
 			continue;
 		}
 		bullets_alive++;
-		grid_push(b->x, b->y, F(4.5), weapons[b->type].push);
+		/* While shedding load: every other step, twice as hard. */
+		if (!shed_load)
+			grid_push(b->x, b->y, F(4.5), weapons[b->type].push);
+		else if ((i ^ frame_count) & 1)
+			grid_push(b->x, b->y, F(4.5), weapons[b->type].push * 2);
 	}
 }
 
@@ -537,11 +541,12 @@ void player_draw(void)
 
 	for (int i = 0; i < MAX_BULLETS; i++) {
 		const Bullet *b = &bullets[i];
-		if (b->alive)
-			gfx_line_world(Z_BULLETS, b->x, b->y,
-			               b->x - fmul(b->vx, weapons[b->type].tail),
-			               b->y - fmul(b->vy, weapons[b->type].tail),
-			               RGB(255, 230, 140));
+		if (!b->alive)
+			continue;
+		int sx, sy;
+		project(b->x, b->y, &sx, &sy);
+		gfx_line(Z_BULLETS, sx, sy, sx - span_x(fmul(b->vx, weapons[b->type].tail)),
+		         sy - span_y(fmul(b->vy, weapons[b->type].tail)), RGB(255, 230, 140));
 	}
 
 	for (int i = 0; i < MAX_RINGS; i++) {

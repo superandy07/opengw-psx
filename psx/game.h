@@ -107,7 +107,29 @@ extern int view_tilt;       /* view_3d == VIEW_TILT */
 static inline int grid_depth(void) { return view_tilt ? 0 : GRID_DEPTH_3D; }
 void     view_set_3d(int mode);
 void     view_begin(void);                        /* once a frame, after cam_x/y */
-uint32_t view_project_8ths(int x8, int y8, int z8);   /* 1/8 world pixels, depth -> packed xy */
+extern int view_cx8, view_cy8;                    /* look point, 1/8 world pixels */
+
+/* RTPS on (x, y, z), straight from and to CPU registers. (The SDK's
+ * gte_ldv0 reads an SVECTOR through memory the compiler doesn't know the
+ * asm reads, so it may never store it.) All three are in eighths of a world
+ * pixel, so that shapes keep their form when they're small: whole pixels,
+ * magnified, made circles lumpy. z is depth below the play plane. Returns
+ * packed screen xy. */
+static inline uint32_t view_project_8ths(int x8, int y8, int z8)
+{
+	uint32_t vxy = ((uint32_t) (y8 - view_cy8) << 16) | ((x8 - view_cx8) & 0xffff);
+	uint32_t r;
+	__asm__ volatile(
+		"mtc2  %1, $0\n\t"
+		"mtc2  %2, $1\n\t"
+		"nop\n\t"
+		"nop\n\t"
+		"cop2  0x0180001\n\t"   /* RTPS, sf = 1 */
+		"mfc2  %0, $14\n\t"      /* SXY2: waits for the GTE */
+		"nop\n\t"
+		: "=r" (r) : "r" (vxy), "r" (z8));
+	return r;
+}
 static inline uint32_t view_project_pxz(int px, int py, int z)   /* whole world pixels */
 {
 	return view_project_8ths(px << 3, py << 3, z << 3);
@@ -128,6 +150,12 @@ static inline void project(int x, int y, int *sx, int *sy)
 	}
 }
 
+/* A short world vector (20.12) on the play plane -> screen pixels. Tilted,
+ * at the look point's scale: 1.3 across, 1.3 cos 40 = 1.0 up and down. Good
+ * enough for sparks and missiles, and saves projecting their other end. */
+static inline int span_x(int v) { return (view_tilt ? v + (v >> 2) + (v >> 4) : v) >> PX_SHIFT; }
+static inline int span_y(int v) { return v >> PX_SHIFT; }
+
 /* World 20.12 at a height above the play plane (z < 0 is up) -> packed. */
 static inline uint32_t project_z(int x, int y, int z)
 {
@@ -137,7 +165,9 @@ static inline uint32_t project_z(int x, int y, int z)
 }
 
 void  gfx_init(void);
-void  gfx_flip(void);
+void  gfx_flip(void);          /* shows the frame game_ticks refreshes after the last */
+extern int update_lines;       /* scanlines those steps took */
+extern int game_ticks;         /* game steps per drawn frame: 1, up to 3 while overloaded */
 void *gfx_prim(int z, int size);
 void  gfx_line(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
 void  gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
@@ -165,7 +195,8 @@ extern int shed_load;
 void grid_init(void);
 void grid_push(int x, int y, int r, int s);           /* disc push */
 void grid_ring(int x, int y, int r, int w, int s);    /* ring push */
-void grid_update(void);
+void grid_update(void);        /* once a game step */
+void grid_project(void);       /* once a drawn frame, before grid_draw */
 void grid_draw(void);
 
 /* ------------------------------------------------------------------------ */

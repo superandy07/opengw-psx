@@ -32,11 +32,12 @@ void emit(int x, int y, int dx, int dy, int spread, int speed_min, int speed_rnd
 		count = (count + 1) >> 1;   /* frames running long: half as many */
 	for (int i = 0; i < count; i++) {
 		Particle *p;
-		if (particles_alive < MAX_PARTICLES) {
+		int most = shed_load ? MAX_PARTICLES / 2 : MAX_PARTICLES;
+		if (particles_alive < most) {
 			p = &particles[particles_alive++];
 		} else {
+			particle_next = (particle_next + 1) & (most - 1);
 			p = &particles[particle_next];
-			particle_next = (particle_next + 1) & (MAX_PARTICLES - 1);
 		}
 
 		int ux, uy;
@@ -62,7 +63,7 @@ void emit(int x, int y, int dx, int dy, int spread, int speed_min, int speed_rnd
 /* Active black holes pull particles in (attractor::evaluateParticle):
  * pull / 2 / d^2, curving by .25 rad, with d at least the attractor's
  * radius of 6. Inside the hole they fade fast (particle.cpp). */
-static void hole_pull(Particle *p, const Hole *h)
+static void hole_pull(Particle *p, const Hole *h, int pull)
 {
 	int dx6 = (h->x - p->x) >> 6, dy6 = (h->y - p->y) >> 6;
 	if (iabs(dx6) > (40 << 6) || iabs(dy6) > (40 << 6))
@@ -74,7 +75,7 @@ static void hole_pull(Particle *p, const Hole *h)
 			return;
 	}
 	int dc = imax(d6, 6 << 6);
-	int acc = (h->pull * 32) / ((dc * dc) >> 6);   /* pull * 2048 / dc^2 */
+	int acc = (pull * 32) / ((dc * dc) >> 6);   /* pull * 2048 / dc^2 */
 	int ax = (dx6 * acc) / d6, ay = (dy6 * acc) / d6;
 	rotate2d(&ax, &ay, 3969, 1013);                  /* cos/sin(.25) */
 	p->vx = clampi(p->vx + ax, -F(2), F(2));
@@ -90,8 +91,10 @@ void particles_update(void)
 			continue;
 		}
 
-		for (int h = 0; h < num_holes; h++)
-			hole_pull(p, &holes[h]);
+		/* While shedding load: every other step, twice as hard. */
+		if (!shed_load || ((i ^ frame_count) & 1))
+			for (int h = 0; h < num_holes; h++)
+				hole_pull(p, &holes[h], holes[h].pull << shed_load);
 
 		p->vx = (p->vx * PARTICLE_DRAG) >> FX;
 		p->vy = (p->vy * PARTICLE_DRAG) >> FX;
@@ -113,9 +116,11 @@ void particles_draw(void)
 		if (p->life <= 0)
 			continue;   /* a black hole can cut it to 0 */
 		int k  = (p->life << 8) / p->max_life;
-		int x0, y0, x1, y1;
+		int x0, y0;
 		project(p->x, p->y, &x0, &y0);
-		project(p->x - p->vx * 3, p->y - p->vy * 3, &x1, &y1);
+		if ((unsigned) x0 >= SCREEN_W || (unsigned) y0 >= SCREEN_H)
+			continue;
+		int x1 = x0 - span_x(p->vx * 3), y1 = y0 - span_y(p->vy * 3);
 		if (x0 == x1 && y0 == y1)
 			x1++;
 		gfx_line(Z_PARTICLES, x0, y0, x1, y1, rgb_scale(p->rgb, k));

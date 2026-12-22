@@ -62,6 +62,9 @@ void grid_init(void)
 		}
 }
 
+/* Grid points that can be on screen, with one cell of slack for warping. */
+static int vis_x0, vis_x1, vis_y0, vis_y1;
+
 /* Full step: every inner point, in place, once a pass. */
 static void step_full(void)
 {
@@ -89,13 +92,16 @@ static void step_full(void)
 /* Checkerboard step: only the points where x + y has this frame's parity,
  * for half the cost. Every point still moves every other frame, but ripples
  * travel about half as fast and fade more slowly. A stiffer spring would
- * make up the speed, but anything past ~1.1 goes unstable in this order. */
+ * make up the speed, but anything past ~1.1 goes unstable in this order.
+ * Only the part in view moves; the rest waits until it is seen again. */
 static void step_checker(int colour)
 {
-	for (int y = 1; y < GH - 1; y++) {
-		int x0 = 1 + ((y + 1 + colour) & 1);
+	int left = imax(1, vis_x0), right = imin(GW - 2, vis_x1);
+	int first = imax(1, vis_y0), last = imin(GH - 2, vis_y1);
+	for (int y = first; y <= last; y++) {
+		int x0 = left + ((left + y + colour) & 1);
 		GridPoint *p = &grid[y][x0];
-		for (int x = x0; x < GW - 1; x += 2, p += 2) {
+		for (int x = x0; x <= right; x += 2, p += 2) {
 			const GridPoint *l = p - 1, *r = p + 1;
 			const GridPoint *u = p - GW, *d = p + GW;
 
@@ -232,6 +238,10 @@ __attribute__((noinline)) static void grid_apply_attractors(void)
 		int x1 = imin(GW - 2, (a->x + reach) / cell + 1);
 		int y0 = imax(1,      (a->y - reach) / cell);
 		int y1 = imin(GH - 2, (a->y + reach) / cell + 1);
+		if (shed_load) {   /* nothing outside the view moves */
+			x0 = imax(x0, vis_x0); x1 = imin(x1, vis_x1);
+			y0 = imax(y0, vis_y0); y1 = imin(y1, vis_y1);
+		}
 		if (y0 > y1 || x0 > x1)
 			continue;
 		if (a->w)
@@ -242,9 +252,7 @@ __attribute__((noinline)) static void grid_apply_attractors(void)
 	n_attractors = 0;
 }
 
-/* Grid points that can be on screen, with one cell of slack for warping. */
 #define GRID_CELL_PX (GSTEP << 2)
-static int vis_x0, vis_x1, vis_y0, vis_y1;
 
 static void grid_visible(void)
 {
@@ -270,10 +278,13 @@ static void energy_init(void)
 
 /* Positions are projected every frame. Colours change slowly, so each frame
  * only refreshes the half of them where x + y has the frame's parity. */
-__attribute__((noinline)) static void grid_project(void)
+static void pulses_apply(void);
+
+void grid_project(void)
 {
+	static int parity;
+	parity ^= 1;
 	grid_visible();
-	int parity = frame_count & 1;
 	for (int y = vis_y0; y <= vis_y1; y++) {
 		const GridPoint *p = &grid[y][vis_x0];
 		uint32_t *xy = &gxy[y][vis_x0];
@@ -300,6 +311,7 @@ __attribute__((noinline)) static void grid_project(void)
 			*rgb = energy_rgb[imin(e, ENERGY_MAX)];
 		}
 	}
+	pulses_apply();
 }
 
 /* ------------------------------------------------------------------------ */
@@ -307,10 +319,10 @@ __attribute__((noinline)) static void grid_project(void)
  * run out along the grid lines, fading as they spread. Each grid point the
  * ring passes over lights up, and the GPU's gouraud shading carries the
  * light along the lines between points. */
-#define MAX_PULSES   4
-#define PULSE_EVERY  F(7)       /* a new pulse each 7 units the ship moves */
+#define MAX_PULSES   2
+#define PULSE_EVERY  F(16)      /* a new pulse each 16 units the ship moves */
 #define PULSE_SPEED  F(1.1)     /* units a frame */
-#define PULSE_RANGE  F(36)
+#define PULSE_RANGE  F(26)
 #define PULSE_BAND   F(3.5)     /* half width of the lit ring */
 
 typedef struct { int x, y, r, active; } Pulse;
@@ -343,9 +355,9 @@ static void pulses_update(void)
 
 static inline uint32_t add_light(uint32_t c, int k)   /* k: 0..256 */
 {
-	int r = (c & 0xff) + ((k * 110) >> 8);
-	int g = ((c >> 8) & 0xff) + ((k * 190) >> 8);
-	int b = ((c >> 16) & 0xff) + ((k * 210) >> 8);
+	int r = (c & 0xff) + ((k * 36) >> 8);
+	int g = ((c >> 8) & 0xff) + ((k * 72) >> 8);
+	int b = ((c >> 16) & 0xff) + ((k * 88) >> 8);
 	return RGB(imin(r, 255), imin(g, 255), imin(b, 255));
 }
 
@@ -446,7 +458,5 @@ void grid_update(void)
 {
 	grid_apply_attractors();
 	grid_step();
-	grid_project();
 	pulses_update();
-	pulses_apply();
 }

@@ -56,27 +56,62 @@ void gfx_init(void)
 	last_vblank = VSync(-1);
 }
 
-void gfx_flip(void)
-{
-	t_cpu = VSync(1);
-	DrawSync(0);
-	t_gpu = VSync(1);
-	VSync(0);
+int game_ticks = 1;
+int update_lines;   /* the last frame's game steps, all of them, in scanlines */
 
-	/* Shed the grid glow while frames run long; bring it back once there
-	 * has been room to spare for a second. */
-	static int calm;
-	if (t_gpu > LINES_PER_FRAME - 8) {
+/* Two ways to cope when frames run long:
+ *
+ * 1. Shed load: no grid glow, simpler solids, fewer particles. Judged by
+ *    what a frame with one game step in it would take; back to normal once
+ *    there has been room to spare for a second.
+ * 2. If frames still don't fit in one refresh, draw every second one (or
+ *    third, at worst) and run that many game steps for each drawn frame.
+ *    The game keeps its speed at 30 frames a second; before, everything
+ *    went into slow motion. */
+#define MAX_TICKS 3
+
+static void adapt_to_load(void)
+{
+	static int calm, over, under;
+	int step = update_lines / game_ticks, fixed = t_gpu - update_lines;
+	int one = fixed + step;
+	if (one > LINES_PER_FRAME - 8) {
 		shed_load = 1;
 		calm = 0;
-	} else if (shed_load && t_gpu < LINES_PER_FRAME * 3 / 4 && ++calm >= 60) {
+	} else if (shed_load && one < LINES_PER_FRAME * 3 / 4 && ++calm >= 60) {
 		shed_load = 0;
 	}
 
+	/* Too slow twice running: a step more per frame. Comfortable with one
+	 * fewer for a third of a second: back down. */
+	int fewer = game_ticks - 1;
+	over  = t_gpu > LINES_PER_FRAME * game_ticks - 4 ? over + 1 : 0;
+	under = fewer && fixed + step * fewer < LINES_PER_FRAME * fewer * 9 / 10
+	      ? under + game_ticks : 0;
+	if (over >= 2 && game_ticks < MAX_TICKS) {
+		game_ticks++;
+		over = under = 0;
+	} else if (under >= 20) {
+		game_ticks--;
+		over = under = 0;
+	}
+}
+
+void gfx_flip(void)
+{
+	int ticks = game_ticks;
+	t_cpu = VSync(1);
+	DrawSync(0);
+	t_gpu = VSync(1);
+	do
+		VSync(0);
+	while (VSync(-1) - last_vblank < ticks);
+
 	int vb = VSync(-1);
-	if (vb - last_vblank > 1)
-		frames_dropped += vb - last_vblank - 1;
+	if (vb - last_vblank > ticks)
+		frames_dropped += vb - last_vblank - ticks;
 	last_vblank = vb;
+	adapt_to_load();
 
 	/* Show the previous frame, start drawing the one just built. */
 	RenderBuffer *done = &rb[cur_buf];
@@ -97,7 +132,9 @@ void *gfx_prim(int z, int size)
 		return 0;
 	}
 	uint8_t *p = next_prim;
-	addPrim(&b->ot[z], p);
+	/* addPrim and setlen in one: a table entry is only ever an address. */
+	*(uint32_t *) p = ((uint32_t) (size / 4 - 1) << 24) | (b->ot[z] & 0xffffff);
+	b->ot[z] = (uint32_t) p & 0xffffff;
 	next_prim += size;
 	return p;
 }
@@ -154,6 +191,7 @@ void gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb)
 
 int view_3d, view_tilt;
 static int view_cx, view_cy;      /* look point, world pixels */
+int view_cx8, view_cy8;
 
 void view_set_3d(int mode)
 {
@@ -179,27 +217,8 @@ void view_begin(void)
 {
 	view_cx = cam_x + SCREEN_W / 2;
 	view_cy = cam_y + SCREEN_H / 2;
-}
-
-/* RTPS on (x, y, z), straight from and to CPU registers. (The SDK's
- * gte_ldv0 reads an SVECTOR through memory the compiler doesn't know the
- * asm reads, so it may never store it.) All three are in eighths of a world
- * pixel, so that shapes keep their form when they're small: whole pixels,
- * magnified, made circles lumpy. z is depth below the play plane. */
-uint32_t view_project_8ths(int x8, int y8, int z8)
-{
-	uint32_t vxy = ((uint32_t) (y8 - (view_cy << 3)) << 16) | ((x8 - (view_cx << 3)) & 0xffff);
-	uint32_t r;
-	__asm__ volatile(
-		"mtc2  %1, $0\n\t"
-		"mtc2  %2, $1\n\t"
-		"nop\n\t"
-		"nop\n\t"
-		"cop2  0x0180001\n\t"   /* RTPS, sf = 1 */
-		"mfc2  %0, $14\n\t"      /* SXY2: waits for the GTE */
-		"nop\n\t"
-		: "=r" (r) : "r" (vxy), "r" (z8));
-	return r;
+	view_cx8 = view_cx << 3;
+	view_cy8 = view_cy << 3;
 }
 
 /* World pixels seen at depth z: the screen grows by (D + z) / D. Tilted:

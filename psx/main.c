@@ -31,7 +31,7 @@ struct {
 	uint32_t magic;
 	int32_t frame, cpu, gpu, update, grid, draw;
 	int32_t enemies, particles, lines, index, dropped, score, lives, player_state, mode;
-	int32_t weapon, bullets;
+	int32_t weapon, bullets, ticks;
 } perf_stats = { .magic = 0x4f47574f };   /* "OGWO" */
 
 static int game_over_timer;
@@ -114,19 +114,20 @@ static void hud_draw(void)
 
 	/* Formatting is slow, so refresh the numbers every 8 frames. */
 	static char perf[256];
-	if ((frame_count & 7) == 0) {
+	static int drawn;   /* not frame_count, which can go up in twos */
+	if ((drawn++ & 7) == 0) {
 		snprintf(perf, sizeof(perf),
 		         "CPU %d%%  FRAME %d%%\n"
 		         "UPD %d GRID %d DRAW %d\n"
 		         "ENEMIES %d  LINES %d\n"
 		         "PARTICLES %d  BULLETS %d\n"
 		         "INDEX %d  PASSES %d  GLOW %s\n"
-		         "DROPPED %d%s%s",
+		         "%d FPS  DROPPED %d%s%s",
 		         pct(avg_cpu), pct(avg_gpu),
 		         pct(avg_stage[ST_UPDATE]), pct(avg_stage[ST_GRID]), pct(avg_stage[ST_DRAW]),
 		         enemies_active_total(), gfx_lines, particles_alive, bullets_alive,
 		         spawner_index(), grid_passes, !grid_glow ? "OFF" : shed_load ? "SHED" : "ON",
-		         frames_dropped, gfx_prims_dropped ? "  PRIMBUF FULL" : "",
+		         60 / game_ticks, frames_dropped, gfx_prims_dropped ? "  PRIMBUF FULL" : "",
 		         player.invincible ? "  INVINCIBLE" : "");
 	}
 	gfx_text(8, 24, perf);
@@ -191,6 +192,25 @@ static void camera_follow(void)
 	cam_y = y - SCREEN_H / 2;
 }
 
+/* One sixtieth of a second of the game. */
+static void game_step(const Input *in)
+{
+	static const Input none;
+	frame_count++;
+	sound_loop(LOOP_NOISE, game_mode == GAME_PLAYING ? SFX_NOISE : -1, ONE);
+	if (game_mode == GAME_OVER) {
+		game_over_timer++;
+		in = &none;
+	}
+	player_update(in);
+	if (game_mode == GAME_PLAYING)
+		spawner_update();
+	enemies_update();
+	enemies_bullets_collide();
+	enemies_player_collide();
+	particles_update();
+}
+
 int main(int argc, const char **argv)
 {
 	(void) argc;
@@ -210,31 +230,23 @@ int main(int argc, const char **argv)
 		input_read(&in);
 		handle_buttons(&in);
 		music_update();
-		sound_update();   /* paused too: effects finish, and the unpause sound can start */
 
-		int t0 = VSync(1);
-		if (game_mode != GAME_PAUSED) {
-			frame_count++;
-			sound_loop(LOOP_NOISE, game_mode == GAME_PLAYING ? SFX_NOISE : -1, ONE);
-			if (game_mode == GAME_OVER) {
-				game_over_timer++;
-				Input none = { 0 };
-				in = none;
+		int t0 = VSync(1), t_grid = 0;
+		for (int tick = 0; tick < game_ticks; tick++) {
+			sound_update();   /* paused too: effects finish, and the unpause sound can start */
+			if (game_mode != GAME_PAUSED) {
+				game_step(&in);
+				int t = VSync(1);
+				grid_update();
+				t_grid += VSync(1) - t;
 			}
-			player_update(&in);
-			if (game_mode == GAME_PLAYING)
-				spawner_update();
-			enemies_update();
-			enemies_bullets_collide();
-			enemies_player_collide();
-			particles_update();
-
-			camera_follow();
+			in.pressed = 0;   /* a press counts once */
 		}
+		camera_follow();
 		view_begin();
 		int t1 = VSync(1);
-		if (game_mode != GAME_PAUSED)
-			grid_update();
+		update_lines = t1 - t0;
+		grid_project();
 		int t2 = VSync(1);
 
 		grid_draw();
@@ -245,8 +257,8 @@ int main(int argc, const char **argv)
 		int t3 = VSync(1);
 
 		stage_t[ST_FRAME_START] = t0;
-		stage_t[ST_UPDATE] = t1 - t0;
-		stage_t[ST_GRID]   = t2 - t1;
+		stage_t[ST_UPDATE] = t1 - t0 - t_grid;
+		stage_t[ST_GRID]   = t2 - t1 + t_grid;
 		stage_t[ST_DRAW]   = t3 - t2;
 		hud_draw();
 
@@ -267,6 +279,7 @@ int main(int argc, const char **argv)
 		perf_stats.mode         = game_mode;
 		perf_stats.weapon       = player.weapon;
 		perf_stats.bullets      = bullets_alive;
+		perf_stats.ticks        = game_ticks;
 
 		gfx_flip();
 	}

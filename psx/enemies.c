@@ -179,6 +179,24 @@ typedef struct {
 
 static Enemy enemies[MAX_ENEMIES];
 
+/* The slots in use, so the loops needn't walk all 252. Rebuilt at the start
+ * of each update; spawning adds to it. An enemy that has gone since is still
+ * listed, so the loops check its state as they always did. */
+static uint8_t active[MAX_ENEMIES], listed[MAX_ENEMIES];
+static int     num_active;
+#define FOR_ACTIVE(i) \
+	for (int n_##i = 0, i; n_##i < num_active && (i = active[n_##i], 1); n_##i++)
+
+static void active_build(void)
+{
+	num_active = 0;
+	for (int i = 0; i < MAX_ENEMIES; i++) {
+		listed[i] = enemies[i].state != ST_INACTIVE;
+		if (listed[i])
+			active[num_active++] = i;
+	}
+}
+
 /* Snake tails. Segment i sits where the head was 4 * i frames ago (with
  * the PC's 5-entry queue per segment, each one trails the one in front by
  * 4 frames), so each snake keeps a ring of its head's recent positions. */
@@ -237,7 +255,7 @@ static void buckets_build(void)
 	for (int i = 0; i < CELLS_X * CELLS_Y; i++)
 		b[i] = -1;
 	num_bucketed = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	FOR_ACTIVE(i) {
 		Enemy *e = &enemies[i];
 		if (e->state != ST_RUNNING || e->type == EN_BLACKHOLE)
 			continue;   /* black holes grow too big for the cells */
@@ -286,6 +304,7 @@ void enemies_clear(void)
 	tail_init();
 	for (int i = 0; i < MAX_ENEMIES; i++)
 		enemies[i].state = ST_INACTIVE;
+	active_build();
 	num_frags = 0;
 }
 
@@ -302,7 +321,7 @@ int enemies_count(int type)
 int enemies_active_total(void)
 {
 	int n = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++)
+	FOR_ACTIVE(i)
 		if (enemies[i].state != ST_INACTIVE)
 			n++;
 	return n;
@@ -311,7 +330,7 @@ int enemies_active_total(void)
 int enemies_live_total(void)
 {
 	int n = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++)
+	FOR_ACTIVE(i)
 		if (enemies[i].state == ST_SPAWNING || enemies[i].state == ST_RUNNING)
 			n++;
 	return n;
@@ -319,7 +338,7 @@ int enemies_live_total(void)
 
 int enemies_wave_alive(int wave)
 {
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	FOR_ACTIVE(i) {
 		const Enemy *e = &enemies[i];
 		if (e->wave == wave && (e->state == ST_SPAWNING || e->state == ST_RUNNING))
 			return 1;
@@ -397,6 +416,10 @@ int enemy_spawn(int type, int x, int y, int wave)
 	if (!e)
 		return -1;
 
+	if (!listed[idx]) {
+		listed[idx] = 1;
+		active[num_active++] = idx;
+	}
 	*e = (Enemy) { 0 };
 	e->type  = type;
 	e->state = ST_SPAWNING;
@@ -501,11 +524,12 @@ static void explode_pose(const Pose *p, uint32_t rgb, int drift_x, int drift_y)
 
 	for (int i = 0; i < m->nedges; i++) {
 		Frag *f;
-		if (num_frags < MAX_FRAGS) {
+		int most = shed_load ? MAX_FRAGS / 2 : MAX_FRAGS;
+		if (num_frags < most) {
 			f = &frags[num_frags++];
 		} else {
+			frag_next = (frag_next + 1) % most;
 			f = &frags[frag_next];
-			frag_next = (frag_next + 1) % MAX_FRAGS;
 		}
 
 		int x0, y0, x1, y1;
@@ -569,8 +593,12 @@ static void frags_draw(void)
 	for (int i = 0; i < num_frags; i++) {
 		const Frag *f = &frags[i];
 		int k = imin(256, f->alpha >> 4);
-		gfx_line_world(Z_ENEMIES, f->x + f->hx, f->y + f->hy, f->x - f->hx, f->y - f->hy,
-		               rgb_scale(f->rgb, k));
+		int sx, sy;
+		project(f->x, f->y, &sx, &sy);
+		if (sx < -16 || sx > SCREEN_W + 16 || sy < -16 || sy > SCREEN_H + 16)
+			continue;
+		int hx = span_x(f->hx), hy = span_y(f->hy);
+		gfx_line(Z_ENEMIES, sx + hx, sy + hy, sx - hx, sy - hy, rgb_scale(f->rgb, k));
 	}
 }
 
@@ -707,9 +735,12 @@ static void enemy_hit(Enemy *e, int how, int hvx, int hvy)
 
 /* Running black hole or snake tail within r of (x, y): returns the enemy
  * index, with *tail set if it was a snake's tail. -1 if none. */
+static int num_specials;   /* black holes and snakes in use */
 static int find_hit_special(int x, int y, int r, int *tail)
 {
 	*tail = 0;
+	if (!num_specials)
+		return -1;
 	for (int i = START_BLACKHOLE; i < START_BLACKHOLE + POOL_BLACKHOLE; i++) {
 		const Enemy *e = &enemies[i];
 		if (e->state == ST_RUNNING && dist2(e->x - x, e->y - y) < sq6(r + hole_radius(e)))
@@ -749,7 +780,7 @@ void enemies_bullets_collide(void)
 
 void enemies_destroy_all(int except)
 {
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	FOR_ACTIVE(i) {
 		Enemy *e = &enemies[i];
 		if (i != except && (e->state == ST_SPAWNING || e->state == ST_RUNNING))
 			enemy_hit(e, KILL_OTHER, 0, 0);
@@ -786,7 +817,7 @@ void enemies_bomb(int x, int y, int r_inner, int r_outer)
 {
 	int in2 = r_inner > 0 ? sq6(r_inner) : 0;
 	int out2 = sq6(r_outer);
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	FOR_ACTIVE(i) {
 		Enemy *e = &enemies[i];
 		if (e->state != ST_SPAWNING && e->state != ST_RUNNING)
 			continue;
@@ -849,7 +880,10 @@ static void run_weaver(Enemy *e)
 	/* Dodge missiles heading for us (within 1 rad of the missile's course
 	 * and closer than 25 units) by stepping sideways, away from the player. */
 	int away_x = 0, away_y = 0, have_away = 0;
-	for (int n = 0; n < num_live_bullets; n++) {
+	/* While shedding load, each missile is looked at every other step and
+	 * pushes twice as hard. */
+	int step = shed_load ? 2 : 1;
+	for (int n = shed_load ? frame_count & 1 : 0; n < num_live_bullets; n += step) {
 		int i = live_bullets[n];
 		const Bullet *b = &bullets[i];
 		int wx = e->x - b->x, wy = e->y - b->y;
@@ -871,8 +905,8 @@ static void run_weaver(Enemy *e)
 		int cross = (bullet_ux[i] >> 6) * (wy >> 6) - (bullet_uy[i] >> 6) * (wx >> 6);
 		int side = cross > 0 ? 1 : -1;
 		/* (.8, +-1.1) clamped to .06 = (.0353, +-.0485) in the away frame */
-		e->dx += fmul(away_x, 145) + side * fmul(-away_y, 199);
-		e->dy += fmul(away_y, 145) + side * fmul( away_x, 199);
+		e->dx += (fmul(away_x, 145) + side * fmul(-away_y, 199)) * step;
+		e->dy += (fmul(away_y, 145) + side * fmul( away_x, 199)) * step;
 	}
 
 	seek(e, player.x, player.y, F(.05));
@@ -1231,7 +1265,7 @@ static inline int inverse_square(int k, int d6, int r6)
 	return (k << 6) / ((d * d) >> 6);
 }
 
-static void hole_gravity(int i)
+static void hole_gravity(int i, int steps)
 {
 	Enemy *h = &enemies[i];
 	int R = hole_radius(h), R6 = R >> 6;
@@ -1241,13 +1275,13 @@ static void hole_gravity(int i)
 		int dx6 = (h->x - player.x) >> 6, dy6 = (h->y - player.y) >> 6;
 		int d6 = approx_len(dx6, dy6);
 		if (d6 >= R6 && d6 > 0) {
-			int f = inverse_square(F(2.4), d6, R6);
+			int f = inverse_square(F(2.4), d6, R6) * steps;
 			player.dx += (dx6 * f) / d6;
 			player.dy += (dy6 * f) / d6;
 		}
 	}
 
-	for (int j = 0; j < MAX_ENEMIES; j++) {
+	FOR_ACTIVE(j) {
 		Enemy *e = &enemies[j];
 		if (j == i || e->state != ST_RUNNING)
 			continue;
@@ -1272,7 +1306,7 @@ static void hole_gravity(int i)
 			}
 			if (d6 < ((R + hole_radius(e)) >> 6)) {
 				/* Too close: push the other one away. */
-				int f = inverse_square(F(6), d6, R6);
+				int f = inverse_square(F(6), d6, R6) * steps;
 				e->dx -= fmul(ux, f);
 				e->dy -= fmul(uy, f);
 			}
@@ -1300,7 +1334,7 @@ static void hole_gravity(int i)
 			grid_push(h->x, h->y, F(30), F(1.2));
 		} else {
 			/* Pull, curving slightly (+.4 rad). */
-			int f = inverse_square(F(16), d6, R6);
+			int f = inverse_square(F(16), d6, R6) * steps;
 			int gx = fmul(ux, f), gy = fmul(uy, f);
 			rotate2d(&gx, &gy, 3773, 1595);
 			e->dx += gx;
@@ -1339,7 +1373,11 @@ static void holes_update(void)
 		Enemy *h = &enemies[i];
 		if (h->state != ST_RUNNING || !h->a0)
 			continue;
-		hole_gravity(i);
+		/* While shedding load, each hole pulls every other step, twice as hard. */
+		if (!shed_load)
+			hole_gravity(i, 1);
+		else if ((i ^ frame_count) & 1)
+			hole_gravity(i, 2);
 		if (h->state != ST_RUNNING)
 			continue;
 		Hole *o = &holes[num_holes++];
@@ -1390,6 +1428,7 @@ void enemies_steer_bullet(Bullet *b)
 
 void enemies_update(void)
 {
+	active_build();
 	aggr_step = (frame_count % 5) != 0;
 	num_live_bullets = 0;
 	if (enemies_count(EN_WEAVER))
@@ -1399,7 +1438,7 @@ void enemies_update(void)
 				live_bullets[num_live_bullets++] = i;
 			}
 
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	FOR_ACTIVE(i) {
 		Enemy *e = &enemies[i];
 		switch (e->state) {
 		case ST_SPAWNING:
@@ -1430,6 +1469,7 @@ void enemies_update(void)
 		}
 	}
 
+	num_specials = enemies_count(EN_BLACKHOLE) + enemies_count(EN_SNAKE);
 	for (int i = START_SNAKE; i < START_SNAKE + POOL_SNAKE; i++) {
 		int st = enemies[i].state;
 		if (st == ST_SPAWNING || st == ST_RUNNING || st == ST_INDICATING)
@@ -1515,13 +1555,15 @@ static void draw_tail(const Enemy *e, int p, uint32_t rgb)
 	if ((t->x1 >> PX_SHIFT) < l - 8 || (t->x0 >> PX_SHIFT) > r + 8 ||
 	    (t->y1 >> PX_SHIFT) < top - 8 || (t->y0 >> PX_SHIFT) > bottom + 8)
 		return;
-	for (int i = 0; i < SNAKE_SEGMENTS; i++) {
+	/* While shedding load: every other segment, twice as long. */
+	int step = shed_load ? 2 : 1;
+	for (int i = 0; i < SNAKE_SEGMENTS; i += step) {
 		int px, py;
 		project(t->sx[i], t->sy[i], &px, &py);
 		if (px < -8 || px > SCREEN_W + 8 || py < -8 || py > SCREEN_H + 8)
 			continue;
 		Pose ps = { &m_segment, t->sx[i], t->sy[i], t->sa[i],
-		            (seg_width[i] * p) >> 8, SEG_HEIGHT, 0 };
+		            (seg_width[i] * p) >> 8, SEG_HEIGHT * step, 0 };
 		draw_pose_h(&ps, rgb, 3 + ((seg_width[i] * 5) >> FX));   /* 8 px, down to 3 */
 	}
 }
@@ -1577,7 +1619,7 @@ static void draw_shields(const Enemy *e)
 
 void enemies_draw(void)
 {
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	FOR_ACTIVE(i) {
 		const Enemy *e = &enemies[i];
 		if (e->state == ST_INACTIVE || e->state == ST_DESTROYED)
 			continue;

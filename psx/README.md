@@ -84,8 +84,8 @@ bright edges.
 - Everything is blended additively, so faces need no depth sorting.
 - The grid is the floor the shapes stand on, with a flat line at the arena's
   edge.
-- **Light pulses:** each 7 units the ship moves, a ring of light leaves
-  from under it and runs out along the grid lines, fading out by 36 units.
+- **Light pulses:** each 16 units the ship moves, a faint ring of light leaves
+  from under it and runs out along the grid lines, fading out by 26 units.
   The grid points the ring passes over light up and the GPU's gouraud
   shading carries the light along the lines between them.
 - Shapes are projected in eighths of a world pixel, which keeps small ones
@@ -258,13 +258,17 @@ to profile only the stress phase), then summarise it with
 
 ## Performance (PCSX-Redux, NTSC, glow on, 1 grid pass)
 
-Percentages are of one 60Hz frame; over 100% means the game slows down.
+Percentages are of one 60Hz frame. Past 100% the game draws every second or
+third frame and runs a game step for each one skipped, so it keeps its speed.
 
-| Scene | Frame time | FPS |
-|---|---|---|
-| Normal play, 0–20 enemies | 43–72% (56% on average) | 60, no dropped frames |
-| Normal play plus a snake, black hole and repulsor | 55–79% | 60 (1 dropped frame in 1,500) |
-| Stress, up to 75 enemies (enemy cap on) | ~95% on average; 20 of 47 samples over 100% (peak 165%, during bombs) | ~55–60 |
+| Scene | Frame time | Game speed | Drawn frames a second |
+|---|---|---|---|
+| Normal play | 58–65% on average, 87% at most | 100% | 60 |
+| Stress, up to 75 enemies | 133–142% on average, two or three game steps included | 98–99% on average, 82% at worst | 60 in about 30% of samples, 30 in most, 20 in a few |
+
+One run with each of the three weapons, tilted view. Before frame skipping
+the stress phase ran at about 52% speed: a frame just over budget has to wait
+for the next refresh, which put the whole game in slow motion.
 
 The stress phase forces the spawn index to 20+ with an invincible ship.
 The spawner now holds back while 75 enemies are alive (`ENEMY_CAP` in
@@ -315,6 +319,18 @@ What made it fast enough:
     for half the points each frame, all the time, since they change
     slowly. Together these took the grid from ~25% to ~17% of a
     stress-test frame.
+
+11. **Frame skipping.** If frames still run over after load shedding, the
+    game draws every second refresh (or third, at worst) and runs that many
+    game steps for each drawn frame (`adapt_to_load` in gfx.c).
+12. **Sharing work between steps.** While shedding load, black hole pull,
+    missile ripples and weavers' dodging run every other step at twice the
+    strength; only the grid in view moves; snake tails draw every other
+    segment, twice as long; and there are half as many particles and
+    fragments at most.
+13. **No waiting on the controller.** The pad doesn't acknowledge its last
+    byte, and waiting for that to time out took about 3% of every frame. The
+    game now works out the length of the reply from its id byte.
 
 ## How to read the numbers
 

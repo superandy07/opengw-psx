@@ -49,7 +49,7 @@ local pad = PCSX.SIO0.slots[1].pads[1]
 
 local FIELDS = { 'magic', 'frame', 'cpu', 'gpu', 'update', 'grid', 'draw', 'enemies',
                  'particles', 'lines', 'index', 'dropped', 'score', 'lives', 'player_state', 'mode',
-                 'weapon', 'bullets' }
+                 'weapon', 'bullets', 'ticks' }
 
 local function stats()
     if stats_addr == 0 then return nil end
@@ -79,6 +79,7 @@ local QUIT = tonumber(os.getenv('OPENGW_QUIT') or '4500')
 local frame = 0
 local press = {}       -- buttons to press briefly: list of names
 local press_left = 0
+local last_step = 0
 local peak = { cpu = 0, enemies = 0 }
 local popup_shot_at = nil
 
@@ -142,10 +143,13 @@ listener = PCSX.Events.createEventListener('GPU::Vsync', function()
             peak.enemies = math.max(peak.enemies, s.enemies)
         end
         if frame % 60 == 0 then
+            -- speed: game steps per screen refresh since the last line; 100% is full speed.
+            local speed = math.floor((s.frame - last_step) * 100 / 60 + 0.5)
+            last_step = s.frame
             print(string.format(
-                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d wpn=%d bul=%3d%s',
+                'f=%5d cpu=%3d%% gpu=%3d%% upd=%3d grid=%3d draw=%3d enemies=%3d particles=%3d lines=%4d index=%2d dropped=%4d score=%7d lives=%d mode=%d wpn=%d bul=%3d fps=%d speed=%3d%%%s',
                 frame, pct(s.cpu), pct(s.gpu), pct(s.update), pct(s.grid),
-                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode, s.weapon + 1, s.bullets, sound_stats()))
+                pct(s.draw), s.enemies, s.particles, s.lines, s.index, s.dropped, s.score, s.lives, s.mode, s.weapon + 1, s.bullets, 60 / math.max(1, s.ticks), speed, sound_stats()))
         end
     end
 
