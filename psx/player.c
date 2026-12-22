@@ -526,7 +526,7 @@ void player_draw(void)
 			ship_lines(PLAYER_SCALE, RGB(255, 255, 255));
 		int shield_on = player.shield >= 60 || (player.shield > 0 && ((player.shield / 6) & 1));
 		if (shield_on || player.invincible)
-			gfx_circle(Z_SHIP, player.x, player.y, F(3.2), RGB(60, 110, 160), 32);
+			gfx_sphere(Z_SHIP, player.x, player.y, F(3.2), 4, RGB(60, 110, 160), 24, 0);
 	} else if (player.state == ST_SPAWNING) {
 		/* Fade in, with a larger copy closing in on the ship. */
 		int p = 256 - (player.timer * 256) / SPAWN_TIME;

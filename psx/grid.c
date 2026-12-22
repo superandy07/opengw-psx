@@ -278,9 +278,9 @@ __attribute__((noinline)) static void grid_project(void)
 		const GridPoint *p = &grid[y][vis_x0];
 		uint32_t *xy = &gxy[y][vis_x0];
 		if (view_3d) {
-			int depth = grid_depth();
+			int depth = grid_depth() << 3;
 			for (int x = vis_x0; x <= vis_x1; x++, p++)
-				*xy++ = view_project_pxz(p->x >> PX_SHIFT, p->y >> PX_SHIFT, depth);
+				*xy++ = view_project_8ths(p->x >> (PX_SHIFT - 3), p->y >> (PX_SHIFT - 3), depth);
 		} else {
 			for (int x = vis_x0; x <= vis_x1; x++, p++) {
 				int sx = (p->x >> PX_SHIFT) - cam_x;

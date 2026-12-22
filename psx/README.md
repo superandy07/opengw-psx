@@ -78,7 +78,8 @@ bright edges.
   fading to the floor, a dim cap fans in to the centre, and the edges are
   drawn over it as lines: full colour along the top, dimmer at the base and
   up the corners. The ship is the same without a cap (its outline is
-  concave), black holes are glowing tubes, and snake tails are low solids.
+  concave), and snake tails are low solids. Black holes and the ship's shield
+  are spheres, so their outlines are round from any angle.
   Spawn ghosts, fragments, bullets and particles stay as lines.
 - Everything is blended additively, so faces need no depth sorting.
 - The grid is the floor the shapes stand on, with a flat line at the arena's
@@ -87,8 +88,10 @@ bright edges.
   from under it and runs out along the grid lines, fading out by 36 units.
   The grid points the ring passes over light up and the GPU's gouraud
   shading carries the light along the lines between them.
-- While the game sheds load, the solids drop their faces and keep their
-  top edges.
+- Shapes are projected in eighths of a world pixel, which keeps small ones
+  in shape.
+- While the game sheds load, the solids drop their caps, uprights and far
+  sides, and the near sides get brighter, so they still look solid.
 
 **Top-down 3D:** ships, enemies, bullets, particles and point popups stay on
 the play plane, exactly where they are in the flat view, and the shapes are

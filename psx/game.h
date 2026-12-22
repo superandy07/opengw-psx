@@ -107,7 +107,11 @@ extern int view_tilt;       /* view_3d == VIEW_TILT */
 static inline int grid_depth(void) { return view_tilt ? 0 : GRID_DEPTH_3D; }
 void     view_set_3d(int mode);
 void     view_begin(void);                        /* once a frame, after cam_x/y */
-uint32_t view_project_pxz(int px, int py, int z);  /* world pixels, depth -> packed xy */
+uint32_t view_project_8ths(int x8, int y8, int z8);   /* 1/8 world pixels, depth -> packed xy */
+static inline uint32_t view_project_pxz(int px, int py, int z)   /* whole world pixels */
+{
+	return view_project_8ths(px << 3, py << 3, z << 3);
+}
 void     view_extent(int z, int *left, int *right, int *top, int *bottom);   /* world px seen */
 void     view_draw_border(uint32_t rgb);
 
@@ -115,7 +119,7 @@ void     view_draw_border(uint32_t rgb);
 static inline void project(int x, int y, int *sx, int *sy)
 {
 	if (view_tilt) {
-		uint32_t r = view_project_pxz(x >> PX_SHIFT, y >> PX_SHIFT, 0);
+		uint32_t r = view_project_8ths(x >> (PX_SHIFT - 3), y >> (PX_SHIFT - 3), 0);
 		*sx = (int16_t) r;
 		*sy = (int16_t) (r >> 16);
 	} else {
@@ -128,7 +132,7 @@ static inline void project(int x, int y, int *sx, int *sy)
 static inline uint32_t project_z(int x, int y, int z)
 {
 	if (view_3d)
-		return view_project_pxz(x >> PX_SHIFT, y >> PX_SHIFT, z);
+		return view_project_8ths(x >> (PX_SHIFT - 3), y >> (PX_SHIFT - 3), z << 3);
 	return ((uint32_t) to_sy(y) << 16) | (to_sx(x) & 0xffff);
 }
 
@@ -140,7 +144,7 @@ void  gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
 void  gfx_text(int x, int y, const char *text);
 void  gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments);
 void  gfx_strips(int z, const uint32_t *xy, const uint8_t *strips, uint32_t rgb);
-void  gfx_cylinder(int z, int x, int y, int r, int height, uint32_t rgb, int segments);
+void  gfx_sphere(int z, int x, int y, int r, int height, uint32_t rgb, int segments, int solid);
 void  gfx_solid(int z, int n, const int *wx, const int *wy, const uint8_t *strips,
                 const uint8_t (*edges)[2], int nedges, int cx, int cy, int height,
                 uint32_t rgb);

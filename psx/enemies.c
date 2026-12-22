@@ -1490,7 +1490,8 @@ static void draw_pose_h(const Pose *p, uint32_t rgb, int height)
 
 static void draw_pose(const Pose *p, uint32_t rgb) { draw_pose_h(p, rgb, 0); }
 
-/* Solids stand about 1.5 times their model scale tall. Spawn ghosts (any
+/* Solids stand about 1.5 times their model scale tall; mayflies, which are
+ * tiny and all spokes, 2.5 times. Spawn ghosts (any
  * other scale) stay as outlines. */
 static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
 {
@@ -1501,7 +1502,7 @@ static void draw_model(const Enemy *e, int scale_mul, uint32_t rgb)
 		draw_pose(&p, rgb);
 		return;
 	}
-	draw_pose_h(&p, rgb, (imax(p.sx, p.sy) * 3) >> (PX_SHIFT + 1));
+	draw_pose_h(&p, rgb, (imax(p.sx, p.sy) * (e->type == EN_MAYFLY ? 5 : 3)) >> (PX_SHIFT + 1));
 }
 
 /* Snake tail. p: 0..256 spawn progress (segments grow sideways), 256 when
@@ -1521,7 +1522,7 @@ static void draw_tail(const Enemy *e, int p, uint32_t rgb)
 			continue;
 		Pose ps = { &m_segment, t->sx[i], t->sy[i], t->sa[i],
 		            (seg_width[i] * p) >> 8, SEG_HEIGHT, 0 };
-		draw_pose_h(&ps, rgb, 4);
+		draw_pose_h(&ps, rgb, 3 + ((seg_width[i] * 5) >> FX));   /* 8 px, down to 3 */
 	}
 }
 
@@ -1531,10 +1532,8 @@ static void draw_hole(const Enemy *e, int scale, uint32_t rgb)
 	if (r < F(.3))
 		return;
 	int segs = clampi((r >> FX) * 4 + 12, 12, 48);
-	if (view_3d && scale == F(1))
-		gfx_cylinder(Z_ENEMIES, e->x, e->y, r, 10, rgb, imin(segs, 24));
-	else
-		gfx_circle(Z_ENEMIES, e->x, e->y, r, rgb, segs);
+	/* A sphere; spawn rings (any other scale) are outlines only. */
+	gfx_sphere(Z_ENEMIES, e->x, e->y, r, 0, rgb, segs, scale == F(1));
 }
 
 static void draw_blackhole(const Enemy *e, int spawn_p)
@@ -1550,7 +1549,7 @@ static void draw_blackhole(const Enemy *e, int spawn_p)
 		/* Active: a hot white ring inside a dark red one. */
 		draw_hole(e, F(1), RGB(255, 235, 235));
 		int r = hole_draw_radius(e) + F(.6);
-		gfx_circle(Z_ENEMIES, e->x, e->y, r, RGB(150, 40, 40), 48);
+		gfx_sphere(Z_ENEMIES, e->x, e->y, r, 0, RGB(150, 40, 40), 32, 0);
 	} else {
 		/* Asleep: a dim pulsing ring. */
 		int k = 180 + (fsin(e->a4) >> 6);       /* 116 .. 244 */
@@ -1593,21 +1592,27 @@ void enemies_draw(void)
 				}
 				continue;
 			}
-			int p = 256;
+			int p = 256, px, py;
+			project(e->x, e->y, &px, &py);
+			int head = px > -24 && px < SCREEN_W + 24 && py > -24 && py < SCREEN_H + 48;
 			if (e->state == ST_SPAWNING) {
 				p = 256 - (e->timer * 256) / t->spawn_time;
 				int ghost = F(1) + fmul(F(3), F(1) - (p << 4));
 				draw_model(e, ghost, rgb_scale(t->rgb, 256 - p));
 			}
-			draw_model(e, ONE, t->rgb);
+			if (head)
+				draw_model(e, ONE, t->rgb);
 			draw_tail(e, p, p < 256 ? rgb_scale(SEG_RGB, p) : SEG_RGB);
 			continue;
 		}
 
-		/* Skip anything well off screen. */
-		int px, py;
+		/* Skip anything off screen. Black holes and spawn ghosts are big; the
+		 * rest reach at most 20 pixels, plus their height upwards. */
+		int px, py, m = e->type == EN_BLACKHOLE || e->state == ST_SPAWNING ? 64 : 24;
+		if (e->type == EN_REPULSOR)
+			m = 80;   /* its shield lines sweep out ahead of it */
 		project(e->hx, e->hy, &px, &py);
-		if (px < -64 || px > SCREEN_W + 64 || py < -64 || py > SCREEN_H + 64)
+		if (px < -m || px > SCREEN_W + m || py < -m || py > SCREEN_H + m + 24)
 			continue;
 
 		if (e->type == EN_BLACKHOLE) {

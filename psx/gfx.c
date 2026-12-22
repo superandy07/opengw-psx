@@ -145,8 +145,8 @@ void gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb)
  *
  * Tilted 3D: the camera leans back 40 degrees from straight down, so the
  * far side of the arena is at the top of the screen and solid shapes show
- * their sides. The look point (the middle of the screen) still projects at
- * scale 1, and everything is projected through the GTE. */
+ * their sides. The look point (the middle of the screen) projects at 1.3
+ * times the flat view's scale, all of it through the GTE. */
 #define VIEW_DIST   320
 #define TILT_C      3138          /* cos 40 degrees, 4.12 */
 #define TILT_S      2633          /* sin 40 degrees */
@@ -164,7 +164,7 @@ void view_set_3d(int mode)
 	/* Rotation about x: y' = c y + s z, z' = -s y + c z. Points further up
 	 * the arena (smaller y) end up further from the eye, and points below the
 	 * play plane (larger z) lower on the screen. */
-	static MATRIX m = { { { 4096, 0, 0 }, { 0, 4096, 0 }, { 0, 0, 4096 } }, { 0, 0, VIEW_DIST } };
+	static MATRIX m = { { { 4096, 0, 0 }, { 0, 4096, 0 }, { 0, 0, 4096 } }, { 0, 0, VIEW_DIST << 3 } };
 	int c = view_tilt ? TILT_C : 4096, s = view_tilt ? TILT_S : 0;
 	m.m[1][1] = c;  m.m[1][2] = s;
 	m.m[2][1] = -s; m.m[2][2] = c;
@@ -183,10 +183,12 @@ void view_begin(void)
 
 /* RTPS on (x, y, z), straight from and to CPU registers. (The SDK's
  * gte_ldv0 reads an SVECTOR through memory the compiler doesn't know the
- * asm reads, so it may never store it.) z is depth below the play plane. */
-uint32_t view_project_pxz(int px, int py, int z)
+ * asm reads, so it may never store it.) All three are in eighths of a world
+ * pixel, so that shapes keep their form when they're small: whole pixels,
+ * magnified, made circles lumpy. z is depth below the play plane. */
+uint32_t view_project_8ths(int x8, int y8, int z8)
 {
-	uint32_t vxy = ((uint32_t) (py - view_cy) << 16) | ((px - view_cx) & 0xffff);
+	uint32_t vxy = ((uint32_t) (y8 - (view_cy << 3)) << 16) | ((x8 - (view_cx << 3)) & 0xffff);
 	uint32_t r;
 	__asm__ volatile(
 		"mtc2  %1, $0\n\t"
@@ -196,7 +198,7 @@ uint32_t view_project_pxz(int px, int py, int z)
 		"cop2  0x0180001\n\t"   /* RTPS, sf = 1 */
 		"mfc2  %0, $14\n\t"      /* SXY2: waits for the GTE */
 		"nop\n\t"
-		: "=r" (r) : "r" (vxy), "r" (z));
+		: "=r" (r) : "r" (vxy), "r" (z8));
 	return r;
 }
 
@@ -290,31 +292,45 @@ void gfx_strips(int z, const uint32_t *xy, const uint8_t *strips, uint32_t rgb)
 	}
 }
 
-/* Circle as a flat polyline (GPU command 0x48 + 2). r in world units 20.12. */
+#define MAX_CIRCLE_SEGS 64
+
+/* A round outline on the screen (GPU command 0x48 + 2): centre in pixels,
+ * radius in sixteenths. The points go to xy as well, first one repeated. */
+static void screen_circle(int z, int sx, int sy, int sr16, uint32_t rgb, int segments,
+                          uint32_t *xy)
+{
+	uint32_t *p = (uint32_t *) gfx_prim(z, (segments + 4) * 4);
+	for (int i = 0; i <= segments; i++) {
+		int a = ((i * 4096) / segments) & 4095;
+		int px = sx + ((icos(a) * sr16 + (1 << 15)) >> 16);
+		int py = sy + ((isin(a) * sr16 + (1 << 15)) >> 16);
+		xy[i] = ((uint32_t) py << 16) | (px & 0xffff);
+		if (p)
+			p[2 + i] = xy[i];
+	}
+	if (!p)
+		return;
+	setlen(p, segments + 3);
+	p[1] = 0x4a000000 | rgb;
+	p[segments + 3] = 0x55555555;
+	gfx_lines += segments;
+}
+
+/* A ring lying on the play plane, r in world units 20.12: an ellipse when
+ * the view is tilted. */
 void gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments)
 {
+	uint32_t xy[MAX_CIRCLE_SEGS + 1];
 	int sx, sy, sr = r >> PX_SHIFT;
+	if (view_tilt)
+		sr += sr >> 1;   /* the zoom, for the test below */
 	project(x, y, &sx, &sy);
 	if (sx + sr < 0 || sx - sr >= SCREEN_W || sy + sr < 0 || sy - sr >= SCREEN_H)
 		return;
-	if (segments > 120)
-		segments = 120;
-
-	if (view_tilt) {
-		/* Through the GTE point by point: the circle lies on the plane. */
-		uint32_t *p = (uint32_t *) gfx_prim(z, (segments + 4) * 4);
-		if (!p)
-			return;
-		setlen(p, segments + 3);
-		p[1] = 0x4a000000 | rgb;
-		int step = 4096 / segments, px = x >> PX_SHIFT, py = y >> PX_SHIFT;
-		for (int i = 0; i <= segments; i++) {
-			int a = (i * step) & 4095;
-			p[2 + i] = view_project_pxz(px + ((icos(a) * sr) >> FX),
-			                            py + ((isin(a) * sr) >> FX), 0);
-		}
-		p[segments + 3] = 0x55555555;
-		gfx_lines += segments;
+	if (segments > MAX_CIRCLE_SEGS)
+		segments = MAX_CIRCLE_SEGS;
+	if (!view_tilt) {
+		screen_circle(z, sx, sy, r >> (PX_SHIFT - 4), rgb, segments, xy);
 		return;
 	}
 
@@ -323,15 +339,54 @@ void gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments)
 		return;
 	setlen(p, segments + 3);
 	p[1] = 0x4a000000 | rgb;
-	int step = 4096 / segments;
+	int x8 = x >> (PX_SHIFT - 3), y8 = y >> (PX_SHIFT - 3), r8 = r >> (PX_SHIFT - 3);
 	for (int i = 0; i <= segments; i++) {
-		int a = (i * step) & 4095;
-		int px = sx + ((icos(a) * sr) >> FX);
-		int py = sy + ((isin(a) * sr) >> FX);
-		p[2 + i] = ((uint32_t) py << 16) | (px & 0xffff);
+		int a = ((i * 4096) / segments) & 4095;
+		p[2 + i] = view_project_8ths(x8 + ((icos(a) * r8) >> FX),
+		                             y8 + ((isin(a) * r8) >> FX), 0);
 	}
 	p[segments + 3] = 0x55555555;
 	gfx_lines += segments;
+}
+
+/* A sphere of radius r (world 20.12) centred height world pixels above the
+ * play plane: from any angle its outline is round. solid adds the inside,
+ * clear in the middle and lit towards the rim, and the ring where it cuts
+ * its own middle, which shows the tilt. */
+void gfx_sphere(int z, int x, int y, int r, int height, uint32_t rgb, int segments, int solid)
+{
+	uint32_t xy[MAX_CIRCLE_SEGS + 1];
+	uint32_t c = project_z(x, y, -height);
+	int sx = (int16_t) c, sy = (int16_t) (c >> 16), r8 = r >> (PX_SHIFT - 3), sr16 = r8 * 2;
+	if (view_tilt) {
+		/* Size on screen: screen distance over distance from the eye. */
+		int away = (VIEW_DIST << 3)
+		         - ((TILT_S * ((y >> (PX_SHIFT - 3)) - (view_cy << 3)) + TILT_C * height * 8) >> FX);
+		if (away < 256)
+			return;
+		sr16 = (r8 * TILT_H * 16) / away;
+	}
+	int sr = sr16 >> 4;
+	if (sx + sr < 0 || sx - sr >= SCREEN_W || sy + sr < 0 || sy - sr >= SCREEN_H)
+		return;
+	segments = imin(segments, MAX_CIRCLE_SEGS) & ~1;
+	screen_circle(z, sx, sy, sr16, rgb, segments, xy);
+	if (!solid || !view_3d)
+		return;
+
+	uint32_t c_rim = rgb_scale(rgb, 88);
+	for (int i = 0; i < segments; i += 2) {   /* two triangles of the fan each */
+		uint32_t *p = (uint32_t *) gfx_prim(z, 36);
+		if (!p)
+			return;
+		setlen(p, 8);
+		p[1] = POLY_G4_SEMI | c_rim; p[2] = xy[i];
+		p[3] = 0;                    p[4] = c;
+		p[5] = c_rim;                p[6] = xy[i + 1];
+		p[7] = c_rim;                p[8] = xy[i + 2];
+	}
+	if (view_tilt)
+		gfx_circle(z, x, y, r, rgb_scale(rgb, 110), segments);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -346,13 +401,31 @@ void gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments)
  * wx, wy: the model's vertices in world 20.12 on the play plane; strips:
  * the model's edges as polylines (as gfx_strips); edges: the same edges as
  * pairs; (cx, cy): the middle of the cap; height: world pixels, negative
- * for walls without a cap (concave outlines). While the
- * game sheds load, only the edges are drawn. */
+ * for walls without a cap (concave outlines). While the game sheds load,
+ * the cap, the uprights and the far sides are left out. */
 #define MAX_SOLID_VERTS 16
 
-static inline uint32_t dim(uint32_t c, int k)   /* k: 0..256 */
+/* Packets for one shape, chained straight into the ordering table: one
+ * store to link each, not a read-modify-write of two tags as addPrim does. */
+#define PUT_TAG(tag, len) (*(tag) = ((uint32_t) (len) << 24) | link, \
+                           link = (uint32_t) (tag) & 0xffffff)
+
+static uint32_t *put_strips(uint32_t *w, uint32_t *plink, const uint32_t *xy,
+                            const uint8_t *strips, uint32_t rgb)
 {
-	return rgb_scale(c, k);
+	uint32_t link = *plink;
+	for (int n; (n = *strips++) != 0; ) {
+		uint32_t *tag = w++;
+		*w++ = 0x4a000000 | rgb;
+		gfx_lines += n - 1;
+		do {
+			*w++ = xy[*strips++];
+		} while (--n);
+		*w++ = 0x55555555;
+		PUT_TAG(tag, w - tag - 1);
+	}
+	*plink = link;
+	return w;
 }
 
 void gfx_solid(int z, int n, const int *wx, const int *wy, const uint8_t *strips,
@@ -360,91 +433,91 @@ void gfx_solid(int z, int n, const int *wx, const int *wy, const uint8_t *strips
                uint32_t rgb)
 {
 	uint32_t top[MAX_SOLID_VERTS], base[MAX_SOLID_VERTS];
-	if (n > MAX_SOLID_VERTS)
-		n = MAX_SOLID_VERTS;
-	for (int i = 0; i < n; i++)
-		base[i] = project_z(wx[i], wy[i], 0);
+	RenderBuffer *b = &rb[cur_buf];
+	/* Walls, caps and uprights, plus at most 32 strip points twice over. */
+	if (n > MAX_SOLID_VERTS ||
+	    next_prim + (nedges * 14 + n * 4 + 100) * 4 > &b->prims[PRIM_BYTES]) {
+		gfx_prims_dropped++;
+		return;
+	}
 
-	int cap = height > 0;   /* a negative height: walls only, no cap */
+	int cap = height > 0 && !shed_load;   /* a negative height: walls only, no cap */
 	if (height < 0)
 		height = -height;
-	for (int i = 0; i < n; i++)
-		top[i] = project_z(wx[i], wy[i], -height);
-
-	if (!shed_load) {
-		uint32_t c_top = dim(rgb, 72), c_base = dim(rgb, 8), c_cap = dim(rgb, 32);
-		uint32_t mid = project_z(cx, cy, -height);
-		for (int k = 0; k < nedges; k++) {
-			int a = edges[k][0], b = edges[k][1];
-			uint32_t *p = (uint32_t *) gfx_prim(z, 36);
-			if (!p)
-				return;
-			setlen(p, 8);
-			p[1] = POLY_G4_SEMI | c_top;  p[2] = top[a];
-			p[3] = c_top;                 p[4] = top[b];
-			p[5] = c_base;                p[6] = base[a];
-			p[7] = c_base;                p[8] = base[b];
-
-			if (!cap)
-				continue;
-			p = (uint32_t *) gfx_prim(z, 20);
-			if (!p)
-				return;
-			setlen(p, 4);
-			p[1] = POLY_F3_SEMI | c_cap;
-			p[2] = mid; p[3] = top[a]; p[4] = top[b];
-		}
+	for (int i = 0; i < n; i++) {
+		int x8 = wx[i] >> (PX_SHIFT - 3), y8 = wy[i] >> (PX_SHIFT - 3);
+		base[i] = view_project_8ths(x8, y8, 0);
+		top[i]  = view_project_8ths(x8, y8, -height << 3);
 	}
 
-	gfx_strips(z, top, strips, rgb);
+	/* The sides stay even while shedding load: without them the shapes turn
+	 * into flat outlines. But then only the near ones are drawn, those not
+	 * behind the middle on screen, and brighter. */
+	uint32_t c_top = POLY_G4_SEMI | rgb_scale(rgb, shed_load ? 140 : 72);
+	uint32_t c_base = rgb_scale(rgb, shed_load ? 40 : 8);
+	int near = -0x7fffffff;
 	if (shed_load)
-		return;
-	uint32_t c_low = dim(rgb, 110);
-	gfx_strips(z, base, strips, c_low);
-	for (int i = 0; i < n; i++)
-		gfx_line(z, (int16_t) top[i], (int16_t) (top[i] >> 16),
-		         (int16_t) base[i], (int16_t) (base[i] >> 16), c_low);
-}
+		near = 2 * ((int32_t) project_z(cx, cy, 0) >> 16) - 4;
 
-/* A ring raised into a glowing tube wall (black holes): the same lighting as
- * gfx_solid, around a circle of radius r (world 20.12) at (x, y). */
-void gfx_cylinder(int z, int x, int y, int r, int height, uint32_t rgb, int segments)
-{
-	if (!view_3d) {
-		gfx_circle(z, x, y, r, rgb, segments);
-		return;
-	}
-	if (segments > 32)
-		segments = 32;
-	int sr = r >> PX_SHIFT, px = x >> PX_SHIFT, py = y >> PX_SHIFT;
-	uint32_t top[33], base[33];
-	int step = 4096 / segments;
-	for (int i = 0; i <= segments; i++) {
-		int a = (i * step) & 4095;
-		int cx = px + ((icos(a) * sr) >> FX), cy = py + ((isin(a) * sr) >> FX);
-		top[i]  = view_project_pxz(cx, cy, -height);
-		base[i] = view_project_pxz(cx, cy, 0);
-	}
-	if (!shed_load) {
-		uint32_t c_top = rgb_scale(rgb, 72), c_base = rgb_scale(rgb, 8);
-		for (int i = 0; i < segments; i++) {
-			uint32_t *p = (uint32_t *) gfx_prim(z, 36);
-			if (!p)
-				return;
-			setlen(p, 8);
-			p[1] = POLY_G4_SEMI | c_top; p[2] = top[i];
-			p[3] = c_top;                p[4] = top[i + 1];
-			p[5] = c_base;               p[6] = base[i];
-			p[7] = c_base;               p[8] = base[i + 1];
+	uint32_t *w = (uint32_t *) next_prim, *tag = 0;
+	uint32_t link = b->ot[z] & 0xffffff;
+	int len = 0;
+	for (int k = 0; k < nedges; k++) {
+		int i = edges[k][0], j = edges[k][1];
+		if (((int32_t) base[i] >> 16) + ((int32_t) base[j] >> 16) < near)
+			continue;
+		if (len == 0)
+			tag = w++;
+		w[0] = c_top;  w[1] = top[i];
+		w[2] = c_top;  w[3] = top[j];
+		w[4] = c_base; w[5] = base[i];
+		w[6] = c_base; w[7] = base[j];
+		w += 8;
+		if ((len += 8) == 16) {   /* two to a packet, what the GPU's FIFO holds */
+			PUT_TAG(tag, 16);
+			len = 0;
 		}
 	}
-	/* The top and base rings as polylines of segments + 1 points. */
-	uint8_t strip[36];
-	strip[0] = segments + 1;
-	for (int i = 0; i <= segments; i++)
-		strip[1 + i] = i;
-	strip[segments + 2] = 0;
-	gfx_strips(z, top, strip, rgb);
-	if (!shed_load)
-		gfx_strips(z, base, strip, rgb_scale(rgb, 110));
+	if (len)
+		PUT_TAG(tag, len);
+
+	if (cap) {
+		uint32_t c_cap = POLY_F3_SEMI | rgb_scale(rgb, 32);
+		uint32_t mid = project_z(cx, cy, -height);
+		len = 0;
+		for (int k = 0; k < nedges; k++) {
+			if (len == 0)
+				tag = w++;
+			w[0] = c_cap; w[1] = mid; w[2] = top[edges[k][0]]; w[3] = top[edges[k][1]];
+			w += 4;
+			if ((len += 4) == 16) {
+				PUT_TAG(tag, 16);
+				len = 0;
+			}
+		}
+		if (len)
+			PUT_TAG(tag, len);
+	}
+
+	uint32_t c_low = rgb_scale(rgb, 110);
+	w = put_strips(w, &link, top, strips, rgb);
+	w = put_strips(w, &link, base, strips, c_low);
+	if (!shed_load) {
+		len = 0;
+		for (int i = 0; i < n; i++) {
+			if (len == 0)
+				tag = w++;
+			w[0] = 0x42000000 | c_low; w[1] = top[i]; w[2] = base[i];
+			w += 3;
+			if ((len += 3) == 15) {
+				PUT_TAG(tag, 15);
+				len = 0;
+			}
+		}
+		if (len)
+			PUT_TAG(tag, len);
+		gfx_lines += n;
+	}
+	b->ot[z]  = (b->ot[z] & 0xff000000) | link;
+	next_prim = (uint8_t *) w;
 }
