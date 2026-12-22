@@ -232,68 +232,35 @@ void view_extent(int z, int *left, int *right, int *top, int *bottom)
 	*top  = cy - hh; *bottom = cy + hh;
 }
 
-/* The arena as a box: the grid's edge on the floor, joined to the border
- * on the play plane by four corner posts. */
-/* Tilted: walls WALL_HEIGHT tall round the arena, lit like the solids,
- * built from 64-pixel panels so no polygon gets too big for the GPU. */
-static void draw_walls(uint32_t rgb)
+/* The edge of the arena, as a flat line on the play plane. Tilted, it goes
+ * in 64-pixel pieces, skipping those well out of view: a far corner can be
+ * behind the eye, or too far away for one GPU line. */
+void view_draw_border(uint32_t rgb)
 {
+	if (!view_tilt) {
+		gfx_line_world(Z_BORDER, 0, 0, ARENA_WF, 0, rgb);
+		gfx_line_world(Z_BORDER, ARENA_WF, 0, ARENA_WF, ARENA_HF, rgb);
+		gfx_line_world(Z_BORDER, ARENA_WF, ARENA_HF, 0, ARENA_HF, rgb);
+		gfx_line_world(Z_BORDER, 0, ARENA_HF, 0, 0, rgb);
+		return;
+	}
 	static const int cx[5] = { 0, ARENA_W * 4, ARENA_W * 4, 0, 0 };
 	static const int cy[5] = { 0, 0, ARENA_H * 4, ARENA_H * 4, 0 };
-	uint32_t c_top = rgb_scale(rgb, 120), c_base = rgb_scale(rgb, 16);
 	int l, r, t, b;
 	view_extent(0, &l, &r, &t, &b);
 	for (int side = 0; side < 4; side++) {
 		int x0 = cx[side], y0 = cy[side], x1 = cx[side + 1], y1 = cy[side + 1];
-		int len = iabs(x1 - x0) + iabs(y1 - y0), panels = (len + 63) / 64;
-		int dx = (x1 - x0) / panels, dy = (y1 - y0) / panels;
-		uint32_t pt = view_project_pxz(x0, y0, -WALL_HEIGHT), pb = view_project_pxz(x0, y0, 0);
-		for (int i = 1; i <= panels; i++) {
-			int x = i == panels ? x1 : x0 + dx * i, y = i == panels ? y1 : y0 + dy * i;
-			uint32_t qt = view_project_pxz(x, y, -WALL_HEIGHT), qb = view_project_pxz(x, y, 0);
-			int px = x - dx / 2, py = y - dy / 2;   /* skip panels well out of view */
-			if (px >= l - 64 && px <= r + 64 && py >= t - 64 && py <= b + 64) {
-				uint32_t *p = (uint32_t *) gfx_prim(Z_BORDER, 36);
-				if (p) {
-					setlen(p, 8);
-					p[1] = POLY_G4_SEMI | c_top; p[2] = pt;
-					p[3] = c_top;                p[4] = qt;
-					p[5] = c_base;               p[6] = pb;
-					p[7] = c_base;               p[8] = qb;
-				}
-				gfx_line(Z_BORDER, (int16_t) pt, (int16_t) (pt >> 16),
-				         (int16_t) qt, (int16_t) (qt >> 16), rgb);
-				gfx_line(Z_BORDER, (int16_t) pb, (int16_t) (pb >> 16),
-				         (int16_t) qb, (int16_t) (qb >> 16), rgb_scale(rgb, 160));
-				gfx_line(Z_BORDER, (int16_t) qt, (int16_t) (qt >> 16),
-				         (int16_t) qb, (int16_t) (qb >> 16), rgb_scale(rgb, 110));
-			}
-			pt = qt;
-			pb = qb;
+		int len = iabs(x1 - x0) + iabs(y1 - y0), pieces = (len + 63) / 64;
+		for (int i = 0; i < pieces; i++) {
+			int ax = x0 + (x1 - x0) * i / pieces, ay = y0 + (y1 - y0) * i / pieces;
+			int bx = x0 + (x1 - x0) * (i + 1) / pieces, by = y0 + (y1 - y0) * (i + 1) / pieces;
+			int mx = (ax + bx) / 2, my = (ay + by) / 2;
+			if (mx < l - 64 || mx > r + 64 || my < t - 64 || my > b + 64)
+				continue;
+			uint32_t p = view_project_pxz(ax, ay, 0), q = view_project_pxz(bx, by, 0);
+			gfx_line(Z_BORDER, (int16_t) p, (int16_t) (p >> 16),
+			         (int16_t) q, (int16_t) (q >> 16), rgb);
 		}
-	}
-}
-
-void view_draw_well(uint32_t rgb)
-{
-	if (!view_3d)
-		return;
-	if (view_tilt) {
-		draw_walls(rgb);
-		return;
-	}
-	static const int cx[4] = { 0, ARENA_W * 4, ARENA_W * 4, 0 };
-	static const int cy[4] = { 0, 0, ARENA_H * 4, ARENA_H * 4 };
-	uint32_t floor[4];
-	for (int i = 0; i < 4; i++)
-		floor[i] = view_project_pxz(cx[i], cy[i], GRID_DEPTH_3D);
-	for (int i = 0; i < 4; i++) {
-		int j = (i + 1) & 3;
-		gfx_line(Z_BORDER, (int16_t) floor[i], (int16_t) (floor[i] >> 16),
-		         (int16_t) floor[j], (int16_t) (floor[j] >> 16), rgb);
-		uint32_t top = view_project_pxz(cx[i], cy[i], 0);
-		gfx_line(Z_BORDER, (int16_t) top, (int16_t) (top >> 16),
-		         (int16_t) floor[i], (int16_t) (floor[i] >> 16), rgb);
 	}
 }
 

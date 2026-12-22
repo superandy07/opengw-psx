@@ -99,18 +99,17 @@ static inline int to_sy(int y) { return (y >> PX_SHIFT) - cam_y; }
 /* Views. Top-down 3D: the grid is a floor GRID_DEPTH_3D below the play
  * plane, seen through the GTE, and the play plane projects exactly as in 2D.
  * Tilted 3D: the camera leans back 40 degrees, everything goes through the
- * GTE, the grid is the floor the shapes stand on and walls ring the arena. */
+ * GTE and the grid is the floor the shapes stand on. */
 enum { VIEW_FLAT, VIEW_TOP, VIEW_TILT };
 extern int view_3d;         /* VIEW_*: non-zero for either 3D view */
 extern int view_tilt;       /* view_3d == VIEW_TILT */
 #define GRID_DEPTH_3D 160   /* grid at 320 / 480 = 0.67 scale top-down */
-#define WALL_HEIGHT   24    /* arena walls in the tilted view, world pixels */
 static inline int grid_depth(void) { return view_tilt ? 0 : GRID_DEPTH_3D; }
 void     view_set_3d(int mode);
 void     view_begin(void);                        /* once a frame, after cam_x/y */
 uint32_t view_project_pxz(int px, int py, int z);  /* world pixels, depth -> packed xy */
 void     view_extent(int z, int *left, int *right, int *top, int *bottom);   /* world px seen */
-void     view_draw_well(uint32_t rgb);
+void     view_draw_border(uint32_t rgb);
 
 /* World 20.12 on the play plane -> screen. */
 static inline void project(int x, int y, int *sx, int *sy)

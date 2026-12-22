@@ -132,20 +132,6 @@ static void hud_draw(void)
 	gfx_text(8, 24, perf);
 }
 
-static void border_draw(void)
-{
-	if (view_tilt) {                 /* lit walls round the floor */
-		view_draw_well(RGB(130, 130, 255));
-		return;
-	}
-	uint32_t c = RGB(200, 200, 255);
-	gfx_line_world(Z_BORDER, 0, 0, ARENA_WF, 0, c);
-	gfx_line_world(Z_BORDER, ARENA_WF, 0, ARENA_WF, ARENA_HF, c);
-	gfx_line_world(Z_BORDER, ARENA_WF, ARENA_HF, 0, ARENA_HF, c);
-	gfx_line_world(Z_BORDER, 0, ARENA_HF, 0, 0, c);
-	view_draw_well(RGB(70, 70, 140));
-}
-
 /* ------------------------------------------------------------------------ */
 
 static void handle_buttons(const Input *in)
@@ -230,7 +216,7 @@ int main(int argc, const char **argv)
 		int t2 = VSync(1);
 
 		grid_draw();
-		border_draw();
+		view_draw_border(RGB(200, 200, 255));
 		particles_draw();
 		enemies_draw();
 		player_draw();

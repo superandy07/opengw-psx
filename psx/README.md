@@ -81,7 +81,8 @@ bright edges.
   concave), black holes are glowing tubes, and snake tails are low solids.
   Spawn ghosts, fragments, bullets and particles stay as lines.
 - Everything is blended additively, so faces need no depth sorting.
-- The grid is the floor the shapes stand on, and lit walls ring the arena.
+- The grid is the floor the shapes stand on, with a flat line at the arena's
+  edge.
 - **Light pulses:** each 7 units the ship moves, a ring of light leaves
   from under it and runs out along the grid lines, fading out by 36 units.
   The grid points the ring passes over light up and the GPU's gouraud
@@ -93,14 +94,13 @@ bright edges.
 the play plane, exactly where they are in the flat view, and the shapes are
 solids seen from above. The grid is a floor 160 units below them, in
 perspective: it shows at two-thirds size and scrolls more slowly than the
-play plane, which gives a sense of depth. The arena reads as a box: the
-border on the play plane, the grid's edge on the floor, and four corner
-posts between them.
+play plane, which gives a sense of depth. The border line is on the play
+plane, where the ship stops.
 
 **Flat** is the original 2D view.
 
-The settings are `GRID_DEPTH_3D` and `WALL_HEIGHT` in game.h, `VIEW_DIST`
-and `TILT_*` in gfx.c, and `PULSE_*` in grid.c.
+The settings are `GRID_DEPTH_3D` in game.h, `VIEW_DIST` and `TILT_*` in
+gfx.c, and `PULSE_*` in grid.c.
 
 Debug keys (hold L2):
 
