@@ -27,9 +27,24 @@ static void spin(int n)
 		;
 }
 
-/* One byte each way. Returns 0 if the pad didn't pulse /ACK afterwards, which
- * ends the reply (or means nothing is plugged in). */
-static int pad_byte(uint8_t tx, uint8_t *rx, int last)
+/* The controller and the memory card in slot 1 share this port: the first
+ * byte sent says which of them should answer. memcard.c uses these too. */
+void port_select(void)
+{
+	SIO_CTRL(0) = 0x1003;             /* TX on, /JOY1 low, /ACK IRQ latch on */
+	spin(200);                        /* ~20 us before the first byte */
+}
+
+void port_deselect(void)
+{
+	SIO_CTRL(0) = 0;                  /* /JOY1 high */
+	spin(200);
+}
+
+/* One byte each way. Returns 0 if the device didn't pulse /ACK afterwards,
+ * which ends the reply (or means nothing is plugged in). wait is how many
+ * polls to give it; 0 = don't look, for a last byte. */
+int port_byte(uint8_t tx, uint8_t *rx, int wait)
 {
 	while (!(SIO_STAT(0) & 0x0001))   /* TX ready */
 		;
@@ -37,10 +52,11 @@ static int pad_byte(uint8_t tx, uint8_t *rx, int last)
 	while (!(SIO_STAT(0) & 0x0002))   /* RX has the byte clocked back */
 		;
 	*rx = SIO_DATA(0);
-	if (last)
-		return 0;
-	for (int t = 0; t < 1500; t++) {
+	while (wait-- > 0) {
 		if (SIO_STAT(0) & 0x0200) {   /* /ACK seen (latched with CTRL.12) */
+			/* The latch won't clear while the pulse, a few us, lasts. */
+			for (int t = 0; t < 100 && (SIO_STAT(0) & 0x0080); t++)
+				;
 			SIO_CTRL(0) = 0x1013;     /* port 1 selected, acknowledge */
 			return 1;
 		}
@@ -48,24 +64,24 @@ static int pad_byte(uint8_t tx, uint8_t *rx, int last)
 	return 0;
 }
 
+#define PAD_WAIT 1500
+
 /* Select port 1, send tx (padded with zeros), read the pad's whole reply. The
  * low half of its id byte says how long that is, in 16-bit units after the
  * first three bytes. The last byte gets no /ACK, and waiting for one to time
  * out took 3% of every frame. Returns the number of bytes received. */
 static int pad_exchange(const uint8_t *tx, int ntx, uint8_t *rx, int max)
 {
-	SIO_CTRL(0) = 0x1003;             /* TX on, /JOY1 low, /ACK IRQ latch on */
-	spin(200);                        /* ~20 us before the first byte */
+	port_select();
 	int n = 0;
 	while (n < max) {
 		int last = n >= 4 && n == 2 + 2 * ((rx[1] & 15) ? (rx[1] & 15) : 16);
-		int more = pad_byte(n < ntx ? tx[n] : 0, &rx[n], last);
+		int more = port_byte(n < ntx ? tx[n] : 0, &rx[n], last ? 0 : PAD_WAIT);
 		n++;
 		if (!more)
 			break;
 	}
-	SIO_CTRL(0) = 0;                  /* /JOY1 high */
-	spin(200);
+	port_deselect();
 	return n;
 }
 

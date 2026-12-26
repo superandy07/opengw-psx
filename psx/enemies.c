@@ -1701,3 +1701,38 @@ void enemies_debug_spawn_specials(void)
 	for (int i = 0; i < 3; i++, a += 1365)
 		enemy_spawn(type[i], player.x + 30 * icos(a), player.y + 30 * isin(a), 0);
 }
+
+/* Plays the attract mode's demo: shoot whatever is nearest, keep away from
+ * everything close by, black holes most of all, and drift back towards the
+ * middle. */
+void enemies_autopilot(Input *in)
+{
+	*in = (Input) { .move_full = 1 };
+	int ax = (ARENA_WF / 2 - player.x) >> 7, ay = (ARENA_HF / 2 - player.y) >> 7;
+	int near = F(60), nx = 0, ny = 0;
+	FOR_ACTIVE(i) {
+		const Enemy *e = &enemies[i];
+		if (e->state != ST_RUNNING && e->state != ST_SPAWNING)
+			continue;
+		int dx = e->x - player.x, dy = e->y - player.y;
+		int d = imax(approx_len(dx, dy), ONE);
+		int reach = e->type == EN_BLACKHOLE ? F(26) : F(18);
+		if (d < reach) {
+			/* Push away along the line between, harder the closer it is. */
+			int k = (reach - d) / (d >> 6);
+			ax -= ((dx >> 6) * k) >> 5;
+			ay -= ((dy >> 6) * k) >> 5;
+		}
+		if (e->state == ST_RUNNING && d < near) {
+			near = d;
+			nx = dx + e->vx * 12;   /* lead the shot a little */
+			ny = dy + e->vy * 12;
+		}
+	}
+	if (near < F(60))
+		vec_unit(nx, ny, &in->fx, &in->fy);
+	if (approx_len(ax, ay) > F(.06))
+		vec_unit(ax << 4, ay << 4, &in->mx, &in->my);
+	if (near < F(6) && num_active > 12)
+		in->pressed = PAD_R1;       /* cornered */
+}

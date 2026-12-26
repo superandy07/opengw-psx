@@ -11,7 +11,7 @@ project(
 psn00bsdk_add_executable(
 	opengw GPREL
 	main.c gfx.c fixed.c grid.c particles.c input.c player.c enemies.c spawner.c
-	sound.c sfx_data.s music.c
+	sound.c sfx_data.s music.c title.c scores.c memcard.c
 )
 target_compile_options(opengw PRIVATE -O2 -Wall -Wextra)
 

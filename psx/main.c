@@ -6,8 +6,8 @@
  *   Right stick / face buttons  fire (triangle=up, cross=down, square=left,
  *                               circle=right, combine for diagonals)
  *   R1 or L1                    bomb
- *   START                       pause; new game after game over
- *   SELECT                      performance readout
+ *   START                       start, pause
+ *   SELECT                      performance readout; quit, while paused
  *
  * Debug keys (hold L2):
  *   L2 + R2        invincible on/off
@@ -23,6 +23,7 @@
 #include "game.h"
 
 int      game_mode;
+int      demo;
 uint32_t frame_count;
 
 /* Read by tools/game_test.lua straight from emulator RAM: keep the layout
@@ -35,30 +36,51 @@ struct {
 } perf_stats = { .magic = 0x4f47574f };   /* "OGWO" */
 
 static int game_over_timer;
-static int high_score;
 static int show_perf;
+static int debug_used;   /* this game doesn't count for the high scores */
 
 #define CAM_MARGIN 12
 
 void game_over(void)
 {
+	if (demo) {
+		title_start();
+		return;
+	}
 	game_mode = GAME_OVER;
 	game_over_timer = 0;
 	sound_stop_loops();
 	sound_play(SFX_PLAYER_DEAD);
 	music_play(TRACK_MENU);
-	if (player.score > high_score)
-		high_score = player.score;
 }
 
-static void new_game(void)
+void new_game(int as_demo)
 {
 	particles_clear();
 	enemies_clear();
 	player_new_game();
 	spawner_init();
+	for (uint32_t i = frame_count & 63; i; i--)
+		rnd();             /* a different game each time */
+	debug_used = 0;
+	demo = as_demo;
+	sound_stop_loops();
+	sound_mute = as_demo;
 	game_mode = GAME_PLAYING;
-	music_play(TRACK_GAME);
+	if (as_demo) {
+		player.invincible = 0;
+		player.lives = 1;
+		player.weapon = rnd() % 3;
+		spawner_debug_advance(2 + rnd() % 5);
+	} else {
+		music_play(TRACK_GAME);
+	}
+}
+
+/* What comes after "game over": initials for a high score, or the title. */
+static int score_counts(void)
+{
+	return !debug_used && scores_qualifies(player.score);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -70,9 +92,9 @@ static int avg_stage[ST_COUNT], avg_cpu, avg_gpu;   /* scanlines, 24.8 */
 
 static int pct(int avg) { return ((avg >> 8) * 100) / LINES_PER_FRAME; }
 
-static void hud_draw(void)
+static void hud_status(void)
 {
-	char text[128];
+	char text[64];
 
 	/* Formatting is slow: only redo the score line when something changed. */
 	static char score_text[40], status_text[40];
@@ -91,18 +113,33 @@ static void hud_draw(void)
 	gfx_text(SCREEN_W - 8 - 8 * 17, 8, status_text);
 
 	/* A DualShock starts in digital mode, with no sticks: say how to aim. */
-	if (input_digital && game_mode == GAME_PLAYING)
+	if (input_digital && game_mode == GAME_PLAYING && !demo)
 		gfx_text(SCREEN_W / 2 - 4 * 39, SCREEN_H - 16, "FIRE WITH FACE BUTTONS, OR PRESS ANALOG");
-	if (game_mode == GAME_PAUSED)
-		gfx_text(SCREEN_W / 2 - 24, SCREEN_H / 2 - 4, "PAUSED");
+	if (game_mode == GAME_PAUSED) {
+		gfx_text(SCREEN_W / 2 - 24, SCREEN_H / 2 - 48, "PAUSED");
+		gfx_text(SCREEN_W / 2 - 4 * 30, SCREEN_H / 2 + 40, "START: CONTINUE   SELECT: QUIT");
+	}
 
 	if (game_mode == GAME_OVER) {
 		gfx_text(SCREEN_W / 2 - 36, SCREEN_H / 2 - 20, "GAME OVER");
-		snprintf(text, sizeof(text), "HIGH SCORE %d", high_score);
+		if (debug_used)
+			snprintf(text, sizeof(text), "DEBUG KEYS USED: NOT A HIGH SCORE");
+		else
+			snprintf(text, sizeof(text), "HIGH SCORE %d", imax(scores[0].score, player.score));
 		gfx_text(SCREEN_W / 2 - 4 * (int) __builtin_strlen(text), SCREEN_H / 2, text);
 		if (game_over_timer > 60 && (game_over_timer & 32))
 			gfx_text(SCREEN_W / 2 - 44, SCREEN_H / 2 + 20, "PRESS START");
 	}
+}
+
+static void hud_draw(void)
+{
+	if (game_mode < GAME_TITLE)
+		hud_status();
+	if (game_mode == GAME_ENTRY)
+		entry_draw();
+	else if (game_mode == GAME_TITLE || demo)
+		title_draw();
 
 	for (int i = 0; i < ST_COUNT; i++)
 		avg_stage[i] += ((stage_t[i] << 8) - avg_stage[i]) >> 4;
@@ -137,7 +174,12 @@ static void hud_draw(void)
 
 static void handle_buttons(const Input *in)
 {
+	if (game_mode >= GAME_TITLE || demo)
+		return;            /* title.c has the buttons */
+
 	if (in->held & PAD_L2) {
+		if (in->pressed & (PAD_R2 | PAD_TRIANGLE | PAD_CIRCLE | PAD_CROSS))
+			debug_used = 1;
 		if (in->pressed & PAD_R2)       player.invincible ^= 1;
 		if (in->pressed & PAD_TRIANGLE) spawner_debug_advance(4);
 		if (in->pressed & PAD_CIRCLE)   enemies_debug_spawn_specials();
@@ -148,8 +190,16 @@ static void handle_buttons(const Input *in)
 		return;
 	}
 
-	if (in->pressed & PAD_SELECT)
+	if (in->pressed & PAD_SELECT) {
+		if (game_mode == GAME_PAUSED) {
+			music_duck(0);
+			player.state = ST_INACTIVE;
+			enemies_clear();
+			game_over();
+			return;
+		}
 		show_perf ^= 1;
+	}
 
 	if (in->pressed & PAD_START) {
 		if (game_mode == GAME_PLAYING) {
@@ -161,9 +211,12 @@ static void handle_buttons(const Input *in)
 			game_mode = GAME_PLAYING;
 			sound_play(SFX_MENU);
 			music_duck(0);
+		} else if (game_mode == GAME_OVER && game_over_timer > 60) {
+			if (score_counts())
+				entry_start(player.score);
+			else
+				new_game(0);
 		}
-		else if (game_mode == GAME_OVER && game_over_timer > 60)
-			new_game();
 	}
 }
 
@@ -196,11 +249,31 @@ static void camera_follow(void)
 static void game_step(const Input *in)
 {
 	static const Input none;
+	Input autopilot;
 	frame_count++;
+	if (game_mode == GAME_ENTRY || game_mode == GAME_TITLE) {
+		if (game_mode == GAME_ENTRY)
+			entry_step(in);
+		else
+			title_step(in);
+		return;
+	}
+	if (demo) {
+		if (!demo_step(in))
+			return;
+		enemies_autopilot(&autopilot);
+		in = &autopilot;
+	}
 	sound_loop(LOOP_NOISE, game_mode == GAME_PLAYING ? SFX_NOISE : -1, ONE);
 	if (game_mode == GAME_OVER) {
-		game_over_timer++;
 		in = &none;
+		if (++game_over_timer >= 10 * 60 || (game_over_timer >= 150 && score_counts())) {
+			if (score_counts())
+				entry_start(player.score);
+			else
+				title_start();
+			return;
+		}
 	}
 	player_update(in);
 	if (game_mode == GAME_PLAYING)
@@ -223,7 +296,8 @@ int main(int argc, const char **argv)
 	view_set_3d(VIEW_TILT);   /* L2 + square: top-down, then flat */
 	input_init();
 	grid_init();
-	new_game();
+	scores_load();
+	title_start();
 
 	for (;;) {
 		Input in;
@@ -250,7 +324,7 @@ int main(int argc, const char **argv)
 		int t2 = VSync(1);
 
 		grid_draw();
-		view_draw_border(RGB(200, 200, 255));
+		view_draw_border(game_mode >= GAME_TITLE ? RGB(50, 50, 70) : RGB(200, 200, 255));
 		particles_draw();
 		enemies_draw();
 		player_draw();
@@ -282,6 +356,7 @@ int main(int argc, const char **argv)
 		perf_stats.ticks        = game_ticks;
 
 		gfx_flip();
+		entry_save();
 	}
 	return 0;
 }

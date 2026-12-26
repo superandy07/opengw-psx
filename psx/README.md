@@ -4,7 +4,10 @@ A work-in-progress port of OpenGW to the original PlayStation, written in C
 against [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK).
 
 It plays: the warping grid, the player ship, all ten enemy types, the
-original spawner, bombs, scoring, lives and game over.
+original spawner, bombs, scoring, lives and game over, with a title screen
+and high scores saved to a memory card.
+
+![Title screen](shots/title.png) ![High scores](shots/high_scores.png)
 
 ![Contact sheet](shots/contact_sheet.png)
 
@@ -25,7 +28,7 @@ original spawner, bombs, scoring, lives and game over.
 | Weapons | All three patterns. Every 10,000 points the weapon may change: the first change is always to pattern 2, then pattern 2 or 3 at random. You keep it when you lose a life; a new game starts on pattern 1 |
 | Sound effects | Ported: 29 effects on the SPU, as on the PC (see below) |
 | Music | Ported: the PC's two loops as CD audio tracks |
-| Attract mode, high scores | Not yet |
+| Attract mode, high scores | Ported, with a demo and memory card saves (see below) |
 
 Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 
@@ -36,8 +39,8 @@ Glow comes from the GPU's additive blending in place of the PC's CPU blur.
 | Left stick / D-pad | Move |
 | Right stick / △ ○ ✕ □ | Fire (△ up, ✕ down, □ left, ○ right; press two for diagonals) |
 | R1 or L1 | Bomb |
-| START | Pause; new game after game over |
-| SELECT | Performance readout on/off |
+| START | Start, pause |
+| SELECT | Performance readout on/off; while paused, quit to game over |
 
 The sticks need a DualShock (or DuckStation's Analog Controller) in analog
 mode. Those start in digital mode, so the game switches them to analog
@@ -46,6 +49,34 @@ needs its own controller driver: the game reads the pad straight from the
 serial port once a frame, because the BIOS pad driver can't send config
 commands. On a digital-only pad, a line at the bottom of the screen says to
 fire with the face buttons.
+
+### Title screen and high scores
+
+Left alone, the game goes round its attract mode: the title (12 seconds),
+the high score table (8) and a demo that plays itself without sound effects
+(30, or until the ship dies). START begins a game from any of them. The title
+music is the PC's menu track.
+
+A top-ten score asks for three initials, with the PC game's characters: up
+and down change the letter, left and right move, ✕ goes on to the next and
+START finishes. Games where a debug key changed the play (invincible, harder,
+spawn, next weapon) don't count.
+
+Scores are saved on the memory card in slot 1, in one block:
+
+- They load when the game starts, and again on each round of the attract mode
+  if there was no card or no save, so a card can go in later.
+- Before each save the game reads the card's own table and merges the new
+  scores into it, so swapping cards never wipes a table.
+- If there is no card, it's full or it isn't formatted, the game says so and
+  △ tries again. It never formats a card.
+- The block holds two copies of the table, each with a checksum, and every
+  write is read back and compared. If the card comes out in the middle of a
+  save, one copy is still whole.
+
+The game drives the card straight over the controller port (`memcard.c`),
+because the BIOS card driver needs an interrupt that the game's own pad
+reading turns off.
 
 ### Weapons
 
@@ -127,10 +158,14 @@ Debug keys (hold L2):
 | `gfx.c` | Double-buffered draw lists, lines, polylines, text |
 | `grid.c` | The spring grid and its attractors (pushes, shockwave rings) |
 | `particles.c` | Particle pool |
-| `input.c` | Pad reading |
+| `input.c` | Pad reading, and the port it shares with the memory card |
 | `player.c` | Ship, bullets, bombs, death, respawn, scoring |
 | `enemies.c` | Enemy models and behaviour, collisions, explosion fragments |
 | `spawner.c` | The original spawner and its waves |
+| `title.c` | Title screen, logo, score table, demo, entering initials |
+| `scores.c` | The high score table, and merging it with the card's |
+| `memcard.c` | Memory card protocol and the save file |
+| `font_table.h` | The PC game's line font, made by `tools/make_font.py` |
 | `sound.c` | Sound effects on the SPU: upload, voices, loops |
 | `sfx.bin`, `sfx_table.h` | The sound bank and its table, made by `tools/make_sfx.py` |
 
@@ -228,7 +263,8 @@ The `mipsel-linux-gnu` cross compiler from apt works, with caveats:
 
 `tools/game_test.lua` plays the game with scripted pad input. It reads the
 game's `perf_stats` block from emulator RAM, logs it every second, saves
-screenshots and quits after 4,500 frames (75 seconds):
+screenshots and quits after 4,500 frames (75 seconds). The count starts once
+it has pressed START on the title screen:
 
 - **Frames 0–1500:** normal play, moving and firing, with two bombs. At
   frame 250 a debug key spawns a snake, a black hole and a repulsor.
@@ -263,8 +299,8 @@ third frame and runs a game step for each one skipped, so it keeps its speed.
 
 | Scene | Frame time | Game speed | Drawn frames a second |
 |---|---|---|---|
-| Normal play | 58–65% on average, 87% at most | 100% | 60 |
-| Stress, up to 75 enemies | 133–142% on average, two or three game steps included | 98–99% on average, 82% at worst | 60 in about 30% of samples, 30 in most, 20 in a few |
+| Normal play | 62–71% on average, 93% at most | 100% | 60 |
+| Stress, up to 75 enemies | 144–150% on average, two or three game steps included | 97–98% on average, 77% at worst | 60 in about 25% of samples, 30 in most, 20 in a few |
 
 One run with each of the three weapons, tilted view. Before frame skipping
 the stress phase ran at about 52% speed: a frame just over budget has to wait

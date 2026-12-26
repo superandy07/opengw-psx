@@ -293,6 +293,59 @@ void gfx_text(int x, int y, const char *text)
 	next_prim = (uint8_t *) FntSort(&b->ot[Z_HUD], next_prim, x, y, text);
 }
 
+/* The same in a colour: FntSort leaves its sprites unshaded, one after the
+ * other in next_prim, so shade them. */
+void gfx_text_rgb(int x, int y, const char *text, uint32_t rgb)
+{
+	SPRT_8 *s = (SPRT_8 *) next_prim;
+	gfx_text(x, y, text);
+	for (; (uint8_t *) (s + 1) <= next_prim; s++) {
+		setRGB0(s, rgb & 0xff, (rgb >> 8) & 0xff, (rgb >> 16) & 0xff);
+		setShadeTex(s, 0);
+	}
+}
+
+void gfx_text_centre(int y, const char *text, uint32_t rgb)
+{
+	gfx_text_rgb(SCREEN_W / 2 - 4 * (int) __builtin_strlen(text), y, text, rgb);
+}
+
+/* Words in the PC game's own line font: capitals and digits, size pixels
+ * square, centred on cx. */
+#include "font_table.h"
+void gfx_letters(int z, int cx, int y, int size, const char *text, uint32_t rgb)
+{
+	int pitch = size + (size * 2 + 2) / 5;
+	int x = cx - (pitch * (int) __builtin_strlen(text) - (pitch - size)) / 2;
+	for (; *text; text++, x += pitch) {
+		int c = *text >= 'A' && *text <= 'Z' ? *text - 'A'
+		      : *text >= '0' && *text <= '9' ? *text - '0' + 26 : -1;
+		if (c < 0)
+			continue;
+		const uint8_t *f = &font_strips[font_at[c]];
+		for (int n; (n = *f++) != 0; f += n * 2)
+			for (int i = 0; i < n - 1; i++) {
+				const uint8_t *p = f + i * 2;
+				gfx_line(z, x + (p[0] * size + 60) / 120, y + (p[1] * size + 60) / 120,
+				         x + (p[2] * size + 60) / 120, y + (p[3] * size + 60) / 120, rgb);
+			}
+	}
+}
+
+/* A half-transparent black panel. Blending mode 0 is half of each; then
+ * back to mode 1, additive, for everything else. */
+void gfx_shade(int z, int x, int y, int w, int h)
+{
+	uint32_t *p = (uint32_t *) gfx_prim(z, 24);
+	if (!p)
+		return;
+	p[1] = 0xe1000000 | (1 << 9) | getTPage(0, 0, 0, 0);
+	p[2] = 0x62000000;
+	p[3] = ((uint32_t) y << 16) | (x & 0xffff);
+	p[4] = ((uint32_t) h << 16) | w;
+	p[5] = 0xe1000000 | (1 << 9) | getTPage(0, 1, 0, 0);
+}
+
 /* Flat semi-transparent polylines (GPU command 0x48 + 2) through packed
  * screen points xy[]: strips is count, indices..., count, indices..., 0.
  * The caller culls whole models; the GPU clips the rest. */

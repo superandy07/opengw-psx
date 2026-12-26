@@ -172,6 +172,10 @@ void *gfx_prim(int z, int size);
 void  gfx_line(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
 void  gfx_line_world(int z, int x0, int y0, int x1, int y1, uint32_t rgb);
 void  gfx_text(int x, int y, const char *text);
+void  gfx_text_rgb(int x, int y, const char *text, uint32_t rgb);   /* 128 = full */
+void  gfx_text_centre(int y, const char *text, uint32_t rgb);
+void  gfx_letters(int z, int cx, int y, int size, const char *text, uint32_t rgb);
+void  gfx_shade(int z, int x, int y, int w, int h);   /* halve what's behind */
 void  gfx_circle(int z, int x, int y, int r, uint32_t rgb, int segments);
 void  gfx_strips(int z, const uint32_t *xy, const uint8_t *strips, uint32_t rgb);
 void  gfx_sphere(int z, int x, int y, int r, int height, uint32_t rgb, int segments, int solid);
@@ -224,6 +228,11 @@ typedef struct {
 
 void input_init(void);
 void input_read(Input *in);
+
+/* Port 1, shared by the pad and the memory card. */
+void port_select(void);
+void port_deselect(void);
+int  port_byte(uint8_t tx, uint8_t *rx, int wait);
 
 /* ------------------------------------------------------------------------ */
 /* Player (player.c)                                                         */
@@ -295,6 +304,7 @@ void enemies_bomb(int x, int y, int r_inner, int r_outer);
 void enemies_destroy_all(int except);
 void enemies_steer_bullet(Bullet *b);   /* black holes bend, repulsors deflect */
 void enemies_debug_spawn_specials(void);
+void enemies_autopilot(Input *in);      /* the attract mode's player */
 
 /* Active black holes, for particles (refreshed by enemies_update). */
 #define MAX_HOLES 8
@@ -317,8 +327,9 @@ void spawner_debug_advance(int steps);
 /* ------------------------------------------------------------------------ */
 /* Game (main.c)                                                             */
 
-enum { GAME_PLAYING, GAME_PAUSED, GAME_OVER };
+enum { GAME_PLAYING, GAME_PAUSED, GAME_OVER, GAME_TITLE, GAME_ENTRY };
 extern int game_mode;
+extern int demo;            /* GAME_PLAYING, but the game plays itself */
 extern uint32_t frame_count;
 void game_over(void);
 
@@ -331,6 +342,7 @@ void sound_play(int id);
 void sound_play_at(int id, int x);        /* panned by x relative to the ship */
 void sound_loop(int slot, int id, int pitch);   /* id < 0: off; pitch 4.12 */
 void sound_stop_loops(void);
+extern int sound_mute;                    /* nothing new starts (the demo) */
 
 /* music.c: CD audio tracks. */
 enum { TRACK_GAME = 2, TRACK_MENU = 3 };
@@ -338,3 +350,31 @@ void music_init(void);
 void music_play(int track);   /* loops it; 0 stops */
 void music_duck(int on);
 void music_update(void);
+
+/* memcard.c: one file on the memory card in slot 1. */
+enum { CARD_OK, CARD_NONE, CARD_UNFORMATTED, CARD_FULL, CARD_ERROR, CARD_NO_FILE };
+#define CARD_FRAME 128
+int card_load(void *data);          /* CARD_FRAME bytes */
+int card_save(const void *data);    /* creates the file if need be */
+
+/* scores.c: the high score table. */
+#define NUM_SCORES 10
+typedef struct { int32_t score; char name[4]; } Score;
+extern Score scores[NUM_SCORES];
+extern int   scores_card;           /* CARD_*: how the last load or save went */
+void scores_load(void);
+void scores_save(void);
+int  scores_qualifies(int score);
+int  scores_add(const char *name, int score);   /* returns the place, 0 = top */
+int  scores_unsaved(void);          /* some entries aren't on the card */
+
+/* title.c: title screen, high score table, demo and entering initials. */
+void title_start(void);
+void title_step(const Input *in);   /* a game step in GAME_TITLE */
+void title_draw(void);
+void entry_start(int score);
+void entry_step(const Input *in);   /* ... in GAME_ENTRY */
+void entry_draw(void);
+void entry_save(void);              /* after gfx_flip: writes when it's time */
+int  demo_step(const Input *in);    /* 0 once the demo has ended */
+void new_game(int as_demo);         /* main.c */

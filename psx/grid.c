@@ -332,7 +332,7 @@ static int   pulse_travel, last_px, last_py;
 static void pulses_update(void)
 {
 	int moved = 0;
-	if (player.state == ST_RUNNING) {
+	if (player.state == ST_RUNNING || game_mode >= GAME_TITLE) {
 		moved = approx_len((player.x - last_px) >> 6, (player.y - last_py) >> 6) << 6;
 		if (moved > F(3))
 			moved = 0;              /* respawned or teleported: no pulse */

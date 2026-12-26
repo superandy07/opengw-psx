@@ -106,8 +106,13 @@ static void pan(int x, int vol, int *l, int *r)
 	if (*r > 0x3fff) *r = 0x3fff;
 }
 
+int sound_mute;
+
 static void play(int id, int vol_l, int vol_r)
 {
+	if (sound_mute)
+		return;
+
 	/* Same sound again within 3 frames adds nothing but noise. */
 	if (frame - last_start[id] < 3)
 		return;
@@ -160,6 +165,8 @@ void sound_play_at(int id, int x)
  * pitch is 4.12 fixed point, 1.0 = recorded speed. */
 void sound_loop(int slot, int id, int pitch)
 {
+	if (sound_mute)
+		id = -1;
 	if (id == loop_sfx[slot]) {
 		if (id >= 0 && pitch != loop_pitch[slot]) {
 			SPU_CH_FREQ(slot) = (getSPUSampleRate(sfx_info[id].rate) * pitch) >> 12;

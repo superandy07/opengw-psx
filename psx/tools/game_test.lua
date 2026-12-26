@@ -77,6 +77,7 @@ local shots = {
 local QUIT = tonumber(os.getenv('OPENGW_QUIT') or '4500')
 
 local frame = 0
+local vsyncs, started = 0, false
 local press = {}       -- buttons to press briefly: list of names
 local press_left = 0
 local last_step = 0
@@ -96,10 +97,23 @@ local function save(name)
 end
 
 listener = PCSX.Events.createEventListener('GPU::Vsync', function()
-    frame = frame + 1
     local s = stats()
-
     for _, b in pairs(B) do pad.clearOverride(b) end
+
+    -- The clock below starts with the game: press START on the title screen.
+    -- Later on, a high score asks for initials: START takes what's there.
+    vsyncs = vsyncs + 1
+    if not s then return end
+    if not started or s.mode >= 3 then
+        if s.mode < 3 and vsyncs > 60 then
+            started = true
+            last_step = s.frame
+        else
+            if s.mode >= 3 and vsyncs % 40 < 5 then pad.setOverride(B.START) end
+            if not started then return end
+        end
+    end
+    frame = frame + 1
     local held = {}
 
     -- Movement and aim change on different periods so the paths vary.
